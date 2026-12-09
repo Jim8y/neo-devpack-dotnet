@@ -13,6 +13,8 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Moq;
 using Neo.Extensions;
 using Neo.Network.P2P.Payloads;
+using Neo.Persistence;
+using Neo.Persistence.Providers;
 using Neo.SmartContract.Testing.Extensions;
 using Neo.SmartContract.Testing.Exceptions;
 using Neo.SmartContract.Testing.Native;
@@ -48,13 +50,38 @@ namespace Neo.SmartContract.Testing.UnitTests
         //[TestMethod]
         public void GenerateNativeArtifacts()
         {
+            // The hardforks are taken from the configuration because there is no Policy state.
+            using var snapshot = new StoreCache(new MemoryStore(), readOnly: true);
+
             foreach (var n in Neo.SmartContract.Native.NativeContract.Contracts)
             {
-                var manifest = n.GetContractState(ProtocolSettings.Default, uint.MaxValue).Manifest;
+                var manifest = n.GetContractState(static (settings, _, hardfork, index) => settings.IsHardforkEnabled(hardfork, index), ProtocolSettings.Default, snapshot, uint.MaxValue).Manifest;
                 var source = manifest.GetArtifactsSource(manifest.Name, generateProperties: true);
                 var fullPath = Path.GetFullPath($"../../../../../src/Neo.SmartContract.Testing/Native/{manifest.Name}.cs");
 
                 File.WriteAllText(fullPath, source);
+            }
+        }
+
+        [TestMethod]
+        public void NativeProxyManifestsExposeExpectedMethods()
+        {
+            var cases = new[]
+            {
+                (CryptoLib.Manifest, "CryptoLib", "sha256", 1),
+                (Native.Ledger.Manifest, "LedgerContract", "getBlock", 1),
+                (Notary.Manifest, "Notary", "balanceOf", 1),
+                (Policy.Manifest, "PolicyContract", "getFeePerByte", 0),
+                (RoleManagement.Manifest, "RoleManagement", "getDesignatedByRole", 2),
+                (StdLib.Manifest, "StdLib", "atoi", 1),
+                (Treasury.Manifest, "Treasury", "verify", 0),
+                (TemporaryStorage.Manifest, "TemporaryStorage", "get", 1)
+            };
+
+            foreach (var (manifest, name, method, parameters) in cases)
+            {
+                Assert.AreEqual(name, manifest.Name);
+                Assert.IsNotNull(manifest.Abi.GetMethod(method, parameters), method);
             }
         }
 
@@ -268,6 +295,7 @@ namespace Neo.SmartContract.Testing.UnitTests
             Assert.AreEqual(engine.Native.Oracle.Hash, Neo.SmartContract.Native.NativeContract.Oracle.Hash);
             Assert.AreEqual(engine.Native.Policy.Hash, Neo.SmartContract.Native.NativeContract.Policy.Hash);
             Assert.AreEqual(engine.Native.RoleManagement.Hash, Neo.SmartContract.Native.NativeContract.RoleManagement.Hash);
+            Assert.AreEqual(engine.Native.TemporaryStorage.Hash, Neo.SmartContract.Native.NativeContract.TemporaryStorage.Hash);
         }
 
         [TestMethod]
@@ -312,6 +340,11 @@ namespace Neo.SmartContract.Testing.UnitTests
             var gorgon = CaptureJumpTable(CreateJumpTableProtocolSettings(includeEchidna: true, includeGorgon: true));
             Assert.AreEqual("SubStr", gorgon[OpCode.SUBSTR].Method.Name);
             Assert.AreEqual("HasKey", gorgon[OpCode.HASKEY].Method.Name);
+            Assert.AreEqual("Equal_BeforeHuyao", gorgon[OpCode.EQUAL].Method.Name);
+
+            var huyao = CaptureJumpTable(CreateJumpTableProtocolSettings(includeEchidna: true, includeGorgon: true, includeHuyao: true));
+            Assert.AreEqual("HasKey", huyao[OpCode.HASKEY].Method.Name);
+            Assert.AreEqual("Equal", huyao[OpCode.EQUAL].Method.Name);
         }
 
         [TestMethod]
@@ -339,6 +372,25 @@ namespace Neo.SmartContract.Testing.UnitTests
             StringAssert.Contains(preGorgonFault, "negative index -1");
             StringAssert.Contains(gorgonFault, "index -1 is invalid");
             Assert.IsFalse(gorgonFault.Contains("negative index", StringComparison.Ordinal));
+        }
+
+        [TestMethod]
+        public void NativeInitCacheDoesNotLeakCallerPreSeededStorageToSubsequentEngines()
+        {
+            var settings = TestEngine.Default with { Network = 0x51A2B3C4u };
+            var storage = new Neo.SmartContract.Testing.Storage.EngineStorage(new MemoryStore());
+            var appKey = new StorageKey { Id = 42, Key = new byte[] { 0xAB } };
+            storage.Snapshot.Add(appKey, new StorageItem([0xCD]));
+
+            var engine1 = new TestEngine(storage, settings, initializeNativeContracts: true);
+            Assert.AreSame(storage, engine1.Storage);
+            Assert.IsTrue(engine1.Storage.Snapshot.Contains(appKey));
+            Assert.AreEqual("NEO", engine1.Native.NEO.Symbol);
+
+            var engine2 = new TestEngine(settings, initializeNativeContracts: true);
+            Assert.IsFalse(engine2.Storage.Snapshot.Contains(appKey),
+                "Caller-supplied storage entries from the first engine must not leak into _nativeInitCache.");
+            Assert.AreEqual("NEO", engine2.Native.NEO.Symbol);
         }
 
         private static JumpTable CaptureJumpTable(ProtocolSettings settings)
@@ -382,7 +434,7 @@ namespace Neo.SmartContract.Testing.UnitTests
             return exception.Message;
         }
 
-        private static ProtocolSettings CreateJumpTableProtocolSettings(bool includeEchidna, bool includeGorgon)
+        private static ProtocolSettings CreateJumpTableProtocolSettings(bool includeEchidna, bool includeGorgon, bool includeHuyao = false)
         {
             return TestEngine.Default with
             {
@@ -393,6 +445,7 @@ namespace Neo.SmartContract.Testing.UnitTests
                         Hardfork.HF_Echidna => includeEchidna ? 0u : uint.MaxValue,
                         Hardfork.HF_Faun => includeEchidna ? 0u : uint.MaxValue,
                         Hardfork.HF_Gorgon => includeGorgon ? 0u : uint.MaxValue,
+                        _ when p.Key >= Hardfork.HF_Huyao => includeHuyao ? 0u : uint.MaxValue,
                         _ => 0u
                     })
             };

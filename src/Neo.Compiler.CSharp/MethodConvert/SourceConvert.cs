@@ -125,6 +125,19 @@ internal partial class MethodConvert
         }
     }
 
+    private void InitializeByRefInstanceBindings()
+    {
+        foreach (IParameterSymbol parameter in Symbol.Parameters)
+        {
+            if (!IsByRef(parameter.RefKind))
+                continue;
+            byte slot = AddPermanentAnonymousVariable();
+            _byRefInstanceBindingSlots.Add(parameter, slot);
+            AccessSlot(OpCode.LDSFLD, _context.GetOrAddByRefInstanceBinding(parameter));
+            AccessSlot(OpCode.STLOC, slot);
+        }
+    }
+
     private bool TryGetExtensionReceiverParameter(out IParameterSymbol? receiverParameter)
     {
         receiverParameter = null;
@@ -151,6 +164,10 @@ internal partial class MethodConvert
     {
         if (SyntaxNode is null)
         {
+            // An implicit instance constructor still has a receiver argument when it
+            // calls the base constructor, even though it has no source body.
+            if (Symbol.MethodKind == MethodKind.Constructor)
+                _initSlot = !_inline;
             if (Symbol.MethodKind is MethodKind.PropertyGet or MethodKind.PropertySet &&
                 Symbol.AssociatedSymbol is IPropertySymbol property)
             {
@@ -169,6 +186,7 @@ internal partial class MethodConvert
                 else if (syntax.ExpressionBody is not null)
                 {
                     ConvertExpression(model, syntax.ExpressionBody.Expression);
+                    CopyStructReturn(model, syntax.ExpressionBody.Expression);
                     if (Symbol.ReturnsVoid &&
                         IsExpressionReturningValue(model, syntax.ExpressionBody.Expression))
                     {
@@ -182,11 +200,13 @@ internal partial class MethodConvert
                 break;
             case ArrowExpressionClauseSyntax syntax:
                 ConvertExpression(model, syntax.Expression);
+                CopyStructReturn(model, syntax.Expression);
                 break;
             case BaseMethodDeclarationSyntax syntax:
                 if (syntax.Body is null)
                 {
                     ConvertExpression(model, syntax.ExpressionBody!.Expression);
+                    CopyStructReturn(model, syntax.ExpressionBody!.Expression);
                     // If the method has no return value,
                     // but the expression body has a return value, example: a+=1;
                     // drop the return value
@@ -210,6 +230,7 @@ internal partial class MethodConvert
                 if (syntax.Block is null)
                 {
                     ConvertExpression(model, syntax.ExpressionBody!);
+                    CopyStructReturn(model, syntax.ExpressionBody!);
                     if (Symbol.ReturnsVoid && IsExpressionReturningValue(model, syntax.ExpressionBody!))
                         AddInstruction(OpCode.DROP);
                 }
@@ -222,6 +243,7 @@ internal partial class MethodConvert
                 if (syntax.Block is null)
                 {
                     ConvertExpression(model, syntax.ExpressionBody!);
+                    CopyStructReturn(model, syntax.ExpressionBody!);
                     if (Symbol.ReturnsVoid && IsExpressionReturningValue(model, syntax.ExpressionBody!))
                         AddInstruction(OpCode.DROP);
                 }

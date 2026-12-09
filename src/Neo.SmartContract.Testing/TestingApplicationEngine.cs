@@ -33,6 +33,7 @@ namespace Neo.SmartContract.Testing
         private bool? BranchPath;
         private ExecutionContext? _traceContext;
         private readonly HashSet<ExecutionContext> _traceContexts = [];
+        private long? _traceLastGas;
 
         /// <summary>
         /// Register dynamic argument syscall
@@ -48,7 +49,7 @@ namespace Neo.SmartContract.Testing
                 Name = TestingSyscall.Name,
                 Handler = typeof(TestingApplicationEngine).GetMethod(nameof(InvokeTestingSyscall),
                     System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!,
-                FixedPrice = 0,
+                Prices = [new(null, 0)],
                 RequiredCallFlags = CallFlags.None,
             };
 
@@ -99,11 +100,15 @@ namespace Neo.SmartContract.Testing
         private static JumpTable ResolveJumpTable(ProtocolSettings settings, Block persistingBlock)
         {
             var index = persistingBlock.Index;
-            var protocolTable = settings.IsHardforkEnabled(Hardfork.HF_Gorgon, index)
-                ? DefaultJumpTable
-                : !settings.IsHardforkEnabled(Hardfork.HF_Echidna, index)
-                    ? ComposeNotEchidnaJumpTable()
-                    : ComposeNotGorgonJumpTable();
+            JumpTable protocolTable;
+            if (settings.IsHardforkEnabled(Hardfork.HF_Huyao, index))
+                protocolTable = DefaultJumpTable;
+            else if (settings.IsHardforkEnabled(Hardfork.HF_Gorgon, index))
+                protocolTable = NotHuyaoJumpTable;
+            else if (!settings.IsHardforkEnabled(Hardfork.HF_Echidna, index))
+                protocolTable = NotEchidnaJumpTable;
+            else
+                protocolTable = NotGorgonJumpTable;
 
             // The protocol table may be shared with ordinary application engines.
             var table = new JumpTable();
@@ -111,12 +116,12 @@ namespace Neo.SmartContract.Testing
                 table[opcode] = protocolTable[opcode];
 
             var callToken = protocolTable[OpCode.CALLT];
-            table[OpCode.CALLT] = (engine, instruction) =>
+            table[OpCode.CALLT] = (ExecutionEngine engine, Instruction instruction, ref RunStats runStats) =>
             {
                 if (engine is TestingApplicationEngine testingEngine && testingEngine.TryInvokeTokenMock(instruction))
                     return;
 
-                callToken(engine, instruction);
+                callToken(engine, instruction, ref runStats);
             };
             return table;
         }
@@ -204,7 +209,9 @@ namespace Neo.SmartContract.Testing
                     {
                         if (CurrentContext!.EvaluationStack.Count >= 2)
                         {
-                            BranchPath = Peek(0).GetInteger() > Peek(1).GetInteger();
+                            var x2 = Peek(0).GetInteger();
+                            var x1 = Peek(1).GetInteger();
+                            BranchPath = x1 > x2;
                         }
                         break;
                     }
@@ -213,7 +220,9 @@ namespace Neo.SmartContract.Testing
                     {
                         if (CurrentContext!.EvaluationStack.Count >= 2)
                         {
-                            BranchPath = Peek(0).GetInteger() >= Peek(1).GetInteger();
+                            var x2 = Peek(0).GetInteger();
+                            var x1 = Peek(1).GetInteger();
+                            BranchPath = x1 >= x2;
                         }
                         break;
                     }
@@ -222,7 +231,9 @@ namespace Neo.SmartContract.Testing
                     {
                         if (CurrentContext!.EvaluationStack.Count >= 2)
                         {
-                            BranchPath = Peek(0).GetInteger() < Peek(1).GetInteger();
+                            var x2 = Peek(0).GetInteger();
+                            var x1 = Peek(1).GetInteger();
+                            BranchPath = x1 < x2;
                         }
                         break;
                     }
@@ -231,7 +242,9 @@ namespace Neo.SmartContract.Testing
                     {
                         if (CurrentContext!.EvaluationStack.Count >= 2)
                         {
-                            BranchPath = Peek(0).GetInteger() <= Peek(1).GetInteger();
+                            var x2 = Peek(0).GetInteger();
+                            var x1 = Peek(1).GetInteger();
+                            BranchPath = x1 <= x2;
                         }
                         break;
                     }
@@ -253,10 +266,12 @@ namespace Neo.SmartContract.Testing
             }
         }
 
-        protected override void PostExecuteInstruction(Instruction instruction)
+        protected override void PostExecuteInstruction(Instruction? instruction, RunStats priceArgs)
         {
-            base.PostExecuteInstruction(instruction);
-            RecoverCoverage(instruction);
+            base.PostExecuteInstruction(instruction, priceArgs);
+
+            if (instruction is not null)
+                RecoverCoverage(instruction);
         }
 
         private void RecoverCoverage(Instruction instruction)
@@ -294,11 +309,12 @@ namespace Neo.SmartContract.Testing
         {
             if (Engine.Verbose < VerboseLevel.Detailed || CurrentContext is null) return;
 
+            var depth = InvocationStack.Count;
             if (!ReferenceEquals(_traceContext, CurrentContext))
             {
                 var returning = !_traceContexts.Add(CurrentContext);
-                Engine.Trace(VerboseLevel.Detailed,
-                    $"{(returning ? "RETURN" : "CALL")} depth={InvocationStack.Count} script={CurrentScriptHash}");
+                Engine.Trace(VerboseLevel.Detailed, returning ? TraceEventKind.Return : TraceEventKind.Call, depth,
+                    $"depth={depth} script={CurrentScriptHash}");
                 _traceContext = CurrentContext;
             }
 
@@ -310,32 +326,35 @@ namespace Neo.SmartContract.Testing
             for (var i = 0; i < formattedCount; i++) stack[i] = TestEngine.FormatStackItem(Peek(i));
             var suffix = stackCount > formattedCount ? ", ..." : string.Empty;
 
-            Engine.Trace(VerboseLevel.Trace,
-                $"INSTRUCTION script={CurrentScriptHash} offset={CurrentContext.InstructionPointer} opcode={instruction.OpCode} gas={FeeConsumed} stack=[{string.Join(", ", stack)}{suffix}]");
+            // Gas consumed so far and gas consumed since the previous traced
+            // instruction, continuing across CALL/RETURN context switches.
+            var gas = FeeConsumed;
+            var delta = _traceLastGas is { } last ? gas - last : 0;
+            _traceLastGas = gas;
+
+            Engine.Trace(VerboseLevel.Trace, TraceEventKind.Instruction, depth,
+                $"depth={depth} offset={CurrentContext.InstructionPointer,4} opcode={instruction.OpCode,-12} gas={gas,10} delta={delta,-6} stack=[{string.Join(", ", stack)}{suffix}]");
         }
 
         private void TraceStorage(InteropDescriptor descriptor)
         {
             if (Engine.Verbose < VerboseLevel.Detailed || CurrentContext is null) return;
 
-            string? operation = null;
-            var includeValue = false;
-            if (descriptor == System_Storage_Get || descriptor == System_Storage_Find) operation = "READ";
-            else if (descriptor == System_Storage_Put)
-            {
-                operation = "WRITE";
-                includeValue = true;
-            }
-            else if (descriptor == System_Storage_Delete) operation = "DELETE";
-
-            if (operation is null || CurrentContext.EvaluationStack.Count < 2) return;
+            TraceEventKind? kind = descriptor == System_Storage_Get || descriptor == System_Storage_Find
+                ? TraceEventKind.StorageRead
+                : descriptor == System_Storage_Put
+                    ? TraceEventKind.StorageWrite
+                    : descriptor == System_Storage_Delete
+                        ? TraceEventKind.StorageDelete
+                        : null;
+            if (kind is null || CurrentContext.EvaluationStack.Count < 2) return;
 
             var key = TestEngine.FormatStackItem(Peek(1));
-            var value = includeValue && CurrentContext.EvaluationStack.Count >= 3
+            var value = kind == TraceEventKind.StorageWrite && CurrentContext.EvaluationStack.Count >= 3
                 ? $" value={TestEngine.FormatStackItem(Peek(2))}"
                 : string.Empty;
-            Engine.Trace(VerboseLevel.Detailed,
-                $"STORAGE {operation} script={CurrentScriptHash} key={key}{value}");
+            Engine.Trace(VerboseLevel.Detailed, kind.Value, InvocationStack.Count,
+                $"depth={InvocationStack.Count} script={CurrentScriptHash} key={key}{value}");
         }
 
         protected override void OnSysCall(InteropDescriptor descriptor)
@@ -360,7 +379,8 @@ namespace Neo.SmartContract.Testing
                     // Do the same logic as ApplicationEngine
 
                     ValidateCallFlags(descriptor.RequiredCallFlags);
-                    AddFee(descriptor.FixedPrice * ExecFeePicoFactor, false);
+                    // Same fee as ApplicationEngine.OnSysCall: the price in femtoGAS times the exec fee factor.
+                    AddFemtoGas(descriptor.GetPrice(IsHardforkEnabled) * ExecFeePicoFactor, false);
 
                     if (method.StartsWith('_')) throw new ArgumentException($"Invalid Method Name: {method}");
                     if ((callFlags & ~CallFlags.All) != 0)

@@ -1,9 +1,9 @@
 {
-  "Neo.Compiler.CSharp.UnitTests.UnitTest_UserDefinedCompoundAssignment.Test_ClassLocalTarget#1": 2187900,
-  "Neo.Compiler.CSharp.UnitTests.UnitTest_UserDefinedCompoundAssignment.Test_ClassParameterTarget#1": 1939320,
-  "Neo.Compiler.CSharp.UnitTests.UnitTest_UserDefinedCompoundAssignment.Test_ReceiverEvaluatedBeforeArgument#1": 2260320,
-  "Neo.Compiler.CSharp.UnitTests.UnitTest_UserDefinedCompoundAssignment.Test_StructArrayElementTarget#1": 2299860,
-  "Neo.Compiler.CSharp.UnitTests.UnitTest_UserDefinedCompoundAssignment.Test_StructLocalTarget#1": 2436540,
-  "Neo.Compiler.CSharp.UnitTests.UnitTest_UserDefinedCompoundAssignment.Test_StructMemberAccessTarget#1": 2233290,
-  "Neo.Compiler.CSharp.UnitTests.UnitTest_UserDefinedCompoundAssignment.Test_StructStaticFieldTarget#1": 1902660
+  "Neo.Compiler.CSharp.UnitTests.UnitTest_UserDefinedCompoundAssignment.Test_ClassLocalTarget#1": 275276,
+  "Neo.Compiler.CSharp.UnitTests.UnitTest_UserDefinedCompoundAssignment.Test_ClassParameterTarget#1": 274395,
+  "Neo.Compiler.CSharp.UnitTests.UnitTest_UserDefinedCompoundAssignment.Test_ReceiverEvaluatedBeforeArgument#1": 275053,
+  "Neo.Compiler.CSharp.UnitTests.UnitTest_UserDefinedCompoundAssignment.Test_StructArrayElementTarget#1": 276289,
+  "Neo.Compiler.CSharp.UnitTests.UnitTest_UserDefinedCompoundAssignment.Test_StructLocalTarget#1": 276187,
+  "Neo.Compiler.CSharp.UnitTests.UnitTest_UserDefinedCompoundAssignment.Test_StructMemberAccessTarget#1": 275530,
+  "Neo.Compiler.CSharp.UnitTests.UnitTest_UserDefinedCompoundAssignment.Test_StructStaticFieldTarget#1": 273898
 }

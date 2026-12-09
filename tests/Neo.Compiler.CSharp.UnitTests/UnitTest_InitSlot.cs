@@ -94,7 +94,8 @@ namespace Neo.Compiler.CSharp.UnitTests
 
             var operand = initSlot.Operand.Span;
             Assert.IsTrue(operand.Length >= 2, "INITSLOT must contain local and argument counts.");
-            Assert.IsTrue(operand[0] <= 12, $"System-call temporary locals should be reusable; actual local count was {operand[0]}.");
+            // Enum parsing keeps extra slots live, and each by-ref out local stays in the invocation frame.
+            Assert.IsTrue(operand[0] <= 17, $"System-call temporary locals should be reusable; actual local count was {operand[0]}.");
 
             var unoptimizedContext = CompileSource(source, CompilationOptions.OptimizationType.None);
             var unoptimizedInitSlot = GetInitSlotInstruction(unoptimizedContext, static id =>
@@ -215,6 +216,35 @@ namespace Neo.Compiler.CSharp.UnitTests
 
             Assert.AreEqual(new BigInteger(100), contract.GetFee());
             Assert.AreEqual(new BigInteger(100), contract.GetBase());
+        }
+
+        [TestMethod]
+        public void StaticInitializersUsingStringMembersCompile()
+        {
+            const string source = """
+                using Neo.SmartContract.Framework;
+                using System.ComponentModel;
+
+                public class Names { public static string Who = "neo" + string.Empty; }
+                public class Contract : SmartContract
+                {
+                    public static string Greet = "hello " + Names.Who;
+
+                    [DisplayName("getGreet")]
+                    public static string GetGreet() => Greet;
+
+                    [DisplayName("getWho")]
+                    public static string GetWho() => Names.Who;
+                }
+                """;
+
+            var context = TestHelper.CompileSingleContract(source);
+            Assert.IsTrue(context.Success, string.Join(Environment.NewLine, context.Diagnostics));
+            var engine = new TestEngine(true);
+            var contract = engine.Deploy<StaticDependencyContract>(context.CreateExecutable(), context.CreateManifest());
+
+            Assert.AreEqual("hello neo", contract.GetGreet());
+            Assert.AreEqual("neo", contract.GetWho());
         }
 
         [TestMethod]

@@ -120,9 +120,9 @@ Edit `HelloWorldContract.csproj`:
   </PropertyGroup>
   
   <ItemGroup>
-    <PackageReference Include="Neo.SmartContract.Framework" Version="3.10.1" />
+    <PackageReference Include="Neo.SmartContract.Framework" Version="3.11.3" />
     <!-- Compile-time checks for NeoVM constraints and NEP standards (recommended). -->
-    <PackageReference Include="Neo.SmartContract.Analyzer" Version="3.10.1">
+    <PackageReference Include="Neo.SmartContract.Analyzer" Version="3.11.3">
       <PrivateAssets>all</PrivateAssets>
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
     </PackageReference>
@@ -236,6 +236,12 @@ The `Neo.SmartContract.Analyzer` package (added in [Step 2](#step-2-add-neo-fram
 - determinism and storage hazards (non-deterministic static-field initialization, colliding storage keys, unsupported `ref`/`volatile`/multiple `catch`).
 
 Many diagnostics ship with code fixes, so your IDE can apply the correction for you. For the full rule catalog, see the [analyzer README](../src/Neo.SmartContract.Analyzer/README.md).
+
+The compiler additionally ships a script-level analysis that runs after compilation and
+is not tied to the IDE. With `--security-analysis`, `nccs` reports NEP-17/NEP-11 payment
+callbacks (`onNEP17Payment`, `onNEP11Payment`) that can write storage without validating
+`Runtime.CallingScriptHash` first, following the helper methods the callback calls and
+the exception handlers around the write. See the [security guide](security-guide.md#2-compiler-security-analysis) for what counts as a valid check.
 
 ## Understanding Contract Basics
 
@@ -374,7 +380,7 @@ Edit `HelloWorldContract.Tests.csproj`:
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
     <PackageReference Include="MSTest.TestAdapter" Version="3.1.1" />
     <PackageReference Include="MSTest.TestFramework" Version="3.1.1" />
-    <PackageReference Include="Neo.SmartContract.Testing" Version="3.10.1" />
+    <PackageReference Include="Neo.SmartContract.Testing" Version="3.11.3" />
   </ItemGroup>
 
   <ItemGroup>

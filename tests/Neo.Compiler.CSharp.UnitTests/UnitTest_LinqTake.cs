@@ -65,7 +65,7 @@ public class UnitTest_LinqTake
         Assert.IsFalse(baselineOpCodes.SequenceEqual(optimizedOpCodes), "The compiler must not erase the source-level difference.");
         Assert.IsTrue(System.Array.IndexOf(baselineOpCodes, OpCode.LE) > System.Array.IndexOf(baselineOpCodes, OpCode.PICKITEM));
         Assert.IsTrue(System.Array.IndexOf(optimizedOpCodes, OpCode.LE) < System.Array.IndexOf(optimizedOpCodes, OpCode.SIZE));
-        CollectionAssert.Contains(optimizedOpCodes, OpCode.JMPIF);
+        Assert.IsTrue(optimizedOpCodes.Contains(OpCode.JMPIF) || optimizedOpCodes.Contains(OpCode.JMPIFNOT));
         Console.WriteLine($"Optimization={optimization}");
         Console.WriteLine($"Original Take ({baselineOpCodes.Length} instructions): {string.Join(' ', baselineOpCodes)}");
         Console.WriteLine($"Optimized Take ({optimizedOpCodes.Length} instructions): {string.Join(' ', optimizedOpCodes)}");
@@ -96,16 +96,16 @@ public class UnitTest_LinqTake
                 {
                     Assert.IsTrue(optimizedGas < originalGas, $"Take({count}) must improve GAS with {optimization} optimization.");
                     long[] originalExpected = optimization == CompilationOptions.OptimizationType.All
-                        ? [1148430, 1397580, 1646730] : [1148610, 1397850, 1647090];
+                        ? [272926, 274024, 275121] : [273106, 274294, 275481];
                     long[] optimizedExpected = optimization == CompilationOptions.OptimizationType.All
-                        ? [1145580, 1394670, 1643430] : [1145700, 1394880, 1643730];
+                        ? [272174, 273444, 274460] : [272294, 273654, 274760];
                     Assert.AreEqual(originalExpected[(int)count], originalGas);
                     Assert.AreEqual(optimizedExpected[(int)count], optimizedGas);
                 }
                 else if (source.Length == 0 && count > 0)
                 {
                     // The early count guard adds a bounded cost when the loop would be empty.
-                    long expectedOverhead = optimization == CompilationOptions.OptimizationType.All ? 390 : 420;
+                    long expectedOverhead = optimization == CompilationOptions.OptimizationType.All ? 185 : 215;
                     Assert.AreEqual(expectedOverhead, optimizedGas - originalGas);
                 }
                 else

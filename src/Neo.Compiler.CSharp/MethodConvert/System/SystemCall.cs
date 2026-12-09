@@ -13,6 +13,7 @@ extern alias scfx;
 using System;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Operations;
 using System.Linq.Expressions;
 using Neo.VM;
 using System.Collections.Generic;
@@ -258,8 +259,11 @@ internal partial class MethodConvert
     /// <returns>True if system constructors are successfully processed; otherwise, false.</returns>
     private bool TryProcessSystemConstructors(SemanticModel model, IMethodSymbol symbol, IReadOnlyList<ArgumentSyntax> arguments)
     {
-        if (symbol.ContainingType.DeclaringSyntaxReferences.IsEmpty &&
-            symbol.ContainingType.IsSubclassOf(nameof(Exception), includeThisClass: true))
+        if (symbol.ContainingType is not { } containingType)
+            return false;
+
+        if (containingType.DeclaringSyntaxReferences.IsEmpty &&
+            containingType.IsSubclassOf(nameof(Exception), includeThisClass: true))
         {
             switch (arguments.Count)
             {
@@ -278,7 +282,7 @@ internal partial class MethodConvert
         if (TryProcessStringConstructor(model, symbol, arguments))
             return true;
 
-        if (symbol.ContainingType.ToString() == "System.Text.StringBuilder")
+        if (containingType.ToString() == "System.Text.StringBuilder")
         {
             HandleStringBuilderConstructor(this, model, symbol, null, arguments);
             return true;
@@ -320,12 +324,16 @@ internal partial class MethodConvert
             JumpTarget continueExecution = new();
 
             byte conditionSlot = AddAnonymousVariable();
-            ConvertExpression(model, ExtractExpression(arguments![0]));
-            AccessSlot(OpCode.STLOC, conditionSlot);
-
             byte messageSlot = AddAnonymousVariable();
-            ConvertExpression(model, ExtractExpression(arguments[1]));
-            AccessSlot(OpCode.STLOC, messageSlot);
+            foreach (SyntaxNode argument in arguments!)
+            {
+                if (model.GetOperation(argument) is not IArgumentOperation { Parameter: { } parameter }
+                    || parameter.Ordinal is < 0 or > 1)
+                    throw new CompilationException(symbol, DiagnosticId.SyntaxNotSupported, "Unable to bind Assert argument.");
+
+                ConvertExpression(model, ExtractExpression(argument));
+                AccessSlot(OpCode.STLOC, parameter.Ordinal == 0 ? conditionSlot : messageSlot);
+            }
 
             AccessSlot(OpCode.LDLOC, conditionSlot);
             Jump(OpCode.JMPIF_L, continueExecution);
@@ -397,13 +405,64 @@ internal partial class MethodConvert
             }
         }
 
+        if (symbol.Name == "Equals" && instanceExpression is not null && arguments is not null
+            && symbol.ContainingType.IsTupleType && symbol.Parameters is [{ Type.IsTupleType: true }])
+        {
+            HandleTupleEquals(this, model, symbol, instanceExpression, arguments);
+            return true;
+        }
+
+        if (symbol.Name == "Equals" && symbol.ContainingType.SpecialType == SpecialType.System_ValueType
+            && instanceExpression is not null && arguments is [ArgumentSyntax equalsArgument]
+            && model.GetTypeInfo(instanceExpression).Type is INamedTypeSymbol { IsTupleType: false } structType
+            && structType.IsStructArray())
+        {
+            HandleStructEquals(this, model, symbol, instanceExpression, equalsArgument, structType);
+            return true;
+        }
+
         var key = symbol.ToString()!.Replace("out ", "");
         key = (from parameter in symbol.Parameters let parameterType = parameter.Type.ToString() where !parameter.Type.IsValueType && parameterType!.EndsWith('?') select parameterType).Aggregate(key, (current, parameterType) => current.Replace(parameterType, parameterType[..^1]));
         if (key == "string.ToString()") key = "object.ToString()";
         if (key.StartsWith("System.Enum.GetName<")) key = "System.Enum.GetName<>()";
         if (key.StartsWith("System.Enum.GetName(")) key = "System.Enum.GetName()";
-        if (!SystemCallHandlers.TryGetValue(key, out var handler)) return false;
-        handler(this, model, symbol, instanceExpression, arguments);
-        return true;
+        if (symbol.IsGenericMethod && symbol.ContainingType.SpecialType == SpecialType.System_Array) key = symbol.OriginalDefinition.ToString()!;
+        if (SystemCallHandlers.TryGetValue(key, out var handler))
+        {
+            handler(this, model, symbol, instanceExpression, arguments);
+            return true;
+        }
+
+        if (TryProcessNullableMember(model, symbol, instanceExpression, arguments))
+            return true;
+
+        // A member declared by an exception type that comes from metadata: inside a
+        // contract an exception is represented by its message (a ByteString), both when
+        // the contract throws it and when the VM hands it to a catch handler. Message and
+        // ToString() are that ByteString itself; any other member has no value to read,
+        // and the virtual call would only fault at runtime. Without an instance
+        // expression the receiver is already on the stack (conditional access).
+        if (!symbol.IsStatic && symbol.ContainingType.DeclaringSyntaxReferences.IsEmpty
+            && symbol.ContainingType.IsSubclassOf(nameof(Exception), includeThisClass: true))
+        {
+            // Message is reached through its accessor (get_Message).
+            if (symbol.Parameters.Length == 0
+                && (symbol.Name == "ToString" || symbol.AssociatedSymbol is IPropertySymbol { Name: "Message" }))
+            {
+                if (instanceExpression is not null)
+                    ConvertExpression(model, instanceExpression);
+                return true;
+            }
+            throw new CompilationException(instanceExpression, DiagnosticId.ExternMethod, $"Unknown method: {symbol}");
+        }
+
+        // typeof(T) is lowered to a ByteString naming the type, so a System.Type value has
+        // no members to read. Non-virtual members already fail with "Unknown method"; a
+        // virtual one (Name, FullName, ToString(), ...) would dispatch through a vtable
+        // that does not exist and fault at runtime, so report it the same way.
+        if (!symbol.IsStatic && symbol.ContainingType.DeclaringSyntaxReferences.IsEmpty
+            && symbol.ContainingType.ToString() is "System.Type" or "System.Reflection.MemberInfo")
+            throw new CompilationException(instanceExpression, DiagnosticId.ExternMethod, $"Unknown method: {symbol}");
+        return false;
     }
 }

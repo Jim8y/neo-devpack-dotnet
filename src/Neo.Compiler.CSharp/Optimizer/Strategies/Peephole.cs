@@ -12,6 +12,7 @@
 using Neo.SmartContract;
 using Neo.SmartContract.Manifest;
 using Neo.VM;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
@@ -32,7 +33,7 @@ namespace Neo.Optimizer
         {
             if (rules == PeepholeRule.None) return nef;
 
-            Script parsedScript = new(nef.Script.ToArray());
+            Script parsedScript = nef.Script;
             var instructions = parsedScript.EnumerateInstructions().ToList();
             var addressByInstruction = instructions.ToDictionary(static item => item.instruction, static item => item.address);
             var (jumpTargets, tryTargets, incomingTargets) = FindAllJumpAndTrySourceToTargets(instructions);
@@ -68,7 +69,7 @@ namespace Neo.Optimizer
             if (current.Count > 0)
                 blocks.Add(current);
 
-            byte[] output = nef.Script.ToArray();
+            byte[] output = nef.Script.AsMemory().ToArray();
             foreach (List<Instruction> block in blocks)
             {
                 int blockAddress = instructions.First(item => item.instruction == block[0]).address;
@@ -105,6 +106,38 @@ namespace Neo.Optimizer
                     && push.Contains(current.OpCode) && opcodes[index + 1] == OpCode.DROP)
                 {
                     SetOpcode(index, OpCode.NOP);
+                    NopRemainder(output, addresses[index], current.Size - 1);
+                    SetOpcode(index + 1, OpCode.NOP);
+                    index++;
+                    continue;
+                }
+
+                // ROT, ROT, ROT -> REVERSE3, REVERSE3, NOP
+                if (index + 2 < block.Count && rules.HasFlag(PeepholeRule.StackOpFusion)
+                    && opcodes[index] == OpCode.ROT && opcodes[index + 1] == OpCode.ROT && opcodes[index + 2] == OpCode.ROT)
+                {
+                    SetOpcode(index, OpCode.REVERSE3);
+                    SetOpcode(index + 1, OpCode.REVERSE3);
+                    SetOpcode(index + 2, OpCode.NOP);
+                    index += 2;
+                    continue;
+                }
+
+                // SWAP, DROP     -> NIP, NOP
+                // TUCK, DROP     -> SWAP, NOP
+                // SWAP, OVER     -> TUCK, NOP
+                // SWAP, ROT      -> REVERSE3, NOP
+                // DUP, SWAP      -> DUP, NOP
+                // OVER, REVERSE3 -> OVER, NOP
+                // TUCK, REVERSE3 -> TUCK, NOP
+                // SWAP, TUCK     -> OVER, NOP
+                // SWAP, REVERSE3 -> ROT, NOP
+                // ROT, REVERSE3  -> SWAP, NOP  // If the compiler has a special bug, these two sequences aren't strictly equal.
+                // PUSHn, PICK -> fixed-depth stack op or NOP
+                if (index + 1 < block.Count && rules.HasFlag(PeepholeRule.StackOpFusion)
+                    && TryGetStackOpFusionReplacement(current, opcodes[index + 1], out OpCode? fusedOpcode))
+                {
+                    SetOpcode(index, fusedOpcode ?? OpCode.NOP);
                     NopRemainder(output, addresses[index], current.Size - 1);
                     SetOpcode(index + 1, OpCode.NOP);
                     index++;
@@ -156,14 +189,17 @@ namespace Neo.Optimizer
                     continue;
                 }
 
-                // PUSH0, PACK      -> NEWARRAY0, NOP
-                // PUSH0, NEWARRAY  -> NEWARRAY0, NOP
-                // PUSH0, NEWSTRUCT -> NEWSTRUCT0, NOP
+                // PUSH0|PUSHINT(0), PACK       -> NEWARRAY0, NOP
+                // PUSH0|PUSHINT(0), NEWARRAY   -> NEWARRAY0, NOP
+                // PUSH0|PUSHINT(0), PACKSTRUCT -> NEWSTRUCT0, NOP
+                // PUSH0|PUSHINT(0), NEWSTRUCT  -> NEWSTRUCT0, NOP
+                // PUSH0|PUSHINT(0), PACKMAP    -> NEWMAP, NOP
                 // The second instruction cannot be a jump target here: targets start a new basic block.
                 if (index + 1 < block.Count && rules.HasFlag(PeepholeRule.UseEmptyCollectionOpcodes)
-                    && current.OpCode == OpCode.PUSH0 && GetEmptyCollectionReplacement(opcodes[index + 1]) is OpCode replacement)
+                    && IsIntegerPush(current, 0) && GetEmptyCollectionReplacement(opcodes[index + 1]) is OpCode replacement)
                 {
                     SetOpcode(index, replacement);
+                    NopRemainder(output, addresses[index], current.Size - 1);
                     SetOpcode(index + 1, OpCode.NOP);
                     index++;
                     continue;
@@ -251,15 +287,95 @@ namespace Neo.Optimizer
         {
             OpCode.PACK => OpCode.NEWARRAY0,
             OpCode.NEWARRAY => OpCode.NEWARRAY0,
+            OpCode.PACKSTRUCT => OpCode.NEWSTRUCT0,
             OpCode.NEWSTRUCT => OpCode.NEWSTRUCT0,
+            OpCode.PACKMAP => OpCode.NEWMAP,
             _ => null
         };
 
+        private static bool TryGetStackOpFusionReplacement(Instruction first, OpCode second, out OpCode? replacement)
+        {
+            replacement = (first.OpCode, second) switch
+            {
+                (OpCode.SWAP, OpCode.DROP) => OpCode.NIP,
+                (OpCode.TUCK, OpCode.DROP) => OpCode.SWAP,
+                (OpCode.SWAP, OpCode.OVER) => OpCode.TUCK,
+                (OpCode.SWAP, OpCode.ROT) => OpCode.REVERSE3,
+                (OpCode.DUP, OpCode.SWAP) => OpCode.DUP,
+                (OpCode.OVER, OpCode.REVERSE3) => OpCode.OVER,
+                (OpCode.TUCK, OpCode.REVERSE3) => OpCode.TUCK,
+                (OpCode.SWAP, OpCode.TUCK) => OpCode.OVER,
+                (OpCode.SWAP, OpCode.REVERSE3) => OpCode.ROT,
+                _ => null
+            };
+            if (replacement is not null) return true;
+
+            if (!TryGetIntegerPushValue(first, out BigInteger value) || value < 0 || value > 4) return false;
+
+            int immediate = (int)value;
+            switch (second)
+            {
+                case OpCode.PICK:
+                    replacement = immediate switch
+                    {
+                        0 => OpCode.DUP,
+                        1 => OpCode.OVER,
+                        _ => null
+                    };
+                    return replacement is not null;
+                case OpCode.ROLL:
+                    switch (immediate)
+                    {
+                        case 1: replacement = OpCode.SWAP; return true;
+                        case 2: replacement = OpCode.ROT; return true;
+                        default: return false;
+                    }
+                case OpCode.XDROP:
+                    switch (immediate)
+                    {
+                        case 0: replacement = OpCode.DROP; return true;
+                        case 1: replacement = OpCode.NIP; return true;
+                        default: return false;
+                    }
+                case OpCode.REVERSEN:
+                    switch (immediate)
+                    {
+                        case 0: replacement = null; return true;
+                        case 2: replacement = OpCode.SWAP; return true;
+                        case 3: replacement = OpCode.REVERSE3; return true;
+                        case 4: replacement = OpCode.REVERSE4; return true;
+                        default: return false;
+                    }
+                default:
+                    return false;
+            }
+        }
+
+        private static bool TryGetIntegerPushValue(Instruction instruction, out BigInteger value)
+        {
+            if (instruction.OpCode == OpCode.PUSHM1)
+            {
+                value = -1;
+                return true;
+            }
+            if (instruction.OpCode is >= OpCode.PUSH0 and <= OpCode.PUSH16)
+            {
+                value = (int)instruction.OpCode - (int)OpCode.PUSH0;
+                return true;
+            }
+            if (pushInt.Contains(instruction.OpCode))
+            {
+                value = new BigInteger(instruction.Operand.Span);
+                return true;
+            }
+
+            value = default;
+            return false;
+        }
+
         private static bool IsIntegerPush(Instruction instruction, int value)
         {
-            if (instruction.OpCode is OpCode.PUSH0 or OpCode.PUSH1)
-                return value == (instruction.OpCode == OpCode.PUSH1 ? 1 : 0);
-            return pushInt.Contains(instruction.OpCode) && new BigInteger(instruction.Operand.Span) == value;
+            return TryGetIntegerPushValue(instruction, out BigInteger actual) && actual == value;
         }
 
         private static bool IsDupDropMiddle(OpCode opcode)

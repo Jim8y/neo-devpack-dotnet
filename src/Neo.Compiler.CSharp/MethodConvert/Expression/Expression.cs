@@ -80,11 +80,20 @@ internal partial class MethodConvert
             !IsDeclaredByCurrentCompilation(model, method))
             return;
 
+        void EmitConversion()
+        {
+            var parameterType = method.Parameters[0].Type;
+            var valueType = GetNonNullableValueType(parameterType);
+            if (valueType.IsStructArray())
+                EmitLiftedUnaryOperation(parameterType, () => CopyStructValue(valueType));
+            EmitCall(_context.ConvertMethod(model, method));
+        }
+
         var sourceType = model.GetTypeInfo(syntax).Type;
         if (IsNullableValueType(sourceType) && !IsNullableValueType(method.Parameters[0].Type))
-            EmitLiftedUnaryOperation(sourceType, () => EmitCall(_context.ConvertMethod(model, method)));
+            EmitLiftedUnaryOperation(sourceType, EmitConversion);
         else
-            EmitCall(_context.ConvertMethod(model, method));
+            EmitConversion();
     }
 
     private bool TryConvertConstant(SemanticModel model, ExpressionSyntax syntax, SyntaxNode? syntaxNode)
@@ -105,6 +114,12 @@ internal partial class MethodConvert
             bool isByteStringConstant = value is string && IsByteStringConstant(model, syntax);
 
             typeSymbol = GetTypeSymbol(syntaxNode, model);
+
+            // Outside field initializers (locals, assignments, returns, arguments), a constant string
+            // reaches UInt160/UInt256/ECPoint through the framework's implicit operator.
+            if (typeSymbol is null && value is string &&
+                model.GetConversion(syntax) is { IsImplicit: true, IsUserDefined: true, MethodSymbol: { } conversion })
+                typeSymbol = conversion.ContainingType;
 
             if (typeSymbol != null)
             {
@@ -225,8 +240,8 @@ internal partial class MethodConvert
                 // Example: field (auto-property backing field access)
                 ConvertFieldExpression(model, expression);
                 break;
-            case IdentifierNameSyntax expression:
-                // Example: myVariable
+            case SimpleNameSyntax expression:
+                // Example: myVariable, Method<int> (generic method group)
                 ConvertIdentifierNameExpression(model, expression);
                 break;
             case ImplicitArrayCreationExpressionSyntax expression:
@@ -321,7 +336,7 @@ internal partial class MethodConvert
             case TypeOfExpressionSyntax expression:
                 // Example: typeof(int)
                 // Note: Neo currently does not support the Type type of C#. The typeof operator here
-                // will only return the string name of the class/type. This support is added
+                // will return a string identifying the class/type. This support is added
                 // to ensure we can process enum parse methods.
                 ConvertTypeOfExpression(model, expression);
                 break;
@@ -336,7 +351,57 @@ internal partial class MethodConvert
         if (typeInfo.Type == null)
             throw new CompilationException(expression, DiagnosticId.InvalidType, $"Invalid type in typeof expression: {expression.Type}");
 
-        Push(typeInfo.Type.Name);
+        ITypeSymbol resolved = ResolveTypeParameters(model, typeInfo.Type);
+        Push(resolved is IArrayTypeSymbol or INamedTypeSymbol { IsGenericType: true }
+            ? resolved.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)
+            : resolved.Name);
+    }
+
+    /// <summary>
+    /// Replaces the type parameters in <paramref name="type"/> with the type arguments of the method
+    /// being converted, or of its containing types.
+    /// </summary>
+    private ITypeSymbol ResolveTypeParameters(SemanticModel model, ITypeSymbol type)
+    {
+        if (type is ITypeParameterSymbol parameter)
+        {
+            for (ISymbol? scope = _inlineMethodSymbols.Count > 0 ? _inlineMethodSymbols.Peek() : _typeOfContext ?? Symbol;
+                 scope is not null; scope = scope.ContainingSymbol)
+            {
+                if (scope is IMethodSymbol method)
+                {
+                    for (int i = 0; i < method.TypeParameters.Length; i++)
+                    {
+                        if (SymbolEqualityComparer.Default.Equals(parameter.OriginalDefinition, method.TypeParameters[i].OriginalDefinition) &&
+                            !SymbolEqualityComparer.Default.Equals(parameter, method.TypeArguments[i]))
+                            return ResolveTypeParameters(model, method.TypeArguments[i]);
+                    }
+                }
+
+                if (scope is INamedTypeSymbol containingType)
+                {
+                    for (int i = 0; i < containingType.TypeParameters.Length; i++)
+                    {
+                        if (SymbolEqualityComparer.Default.Equals(parameter.OriginalDefinition, containingType.TypeParameters[i].OriginalDefinition) &&
+                            !SymbolEqualityComparer.Default.Equals(parameter, containingType.TypeArguments[i]))
+                            return ResolveTypeParameters(model, containingType.TypeArguments[i]);
+                    }
+                }
+            }
+
+            return parameter;
+        }
+
+        if (type is IArrayTypeSymbol array)
+            return model.Compilation.CreateArrayTypeSymbol(ResolveTypeParameters(model, array.ElementType), array.Rank);
+
+        if (type is INamedTypeSymbol named && named.IsGenericType)
+        {
+            ITypeSymbol[] arguments = named.TypeArguments.Select(t => ResolveTypeParameters(model, t)).ToArray();
+            return named.OriginalDefinition.Construct(arguments);
+        }
+
+        return type;
     }
 
     private static ITypeSymbol? GetTypeSymbol(SyntaxNode? syntaxNode, SemanticModel model)
@@ -373,10 +438,10 @@ internal partial class MethodConvert
 
     private static byte[] ConvertToUInt256(string strValue, ExpressionSyntax syntax)
     {
-        var value = strValue.HexToBytes(true);
-        if (value.Length != 32)
+        string hex = strValue.StartsWith("0x", StringComparison.OrdinalIgnoreCase) ? strValue[2..] : strValue;
+        if (!UInt256.TryParse(hex, out var value))
             throw new CompilationException(syntax, DiagnosticId.InvalidInitialValue, "Invalid UInt256 literal");
-        return value;
+        return value.ToArray();
     }
 
     private static byte[] ConvertToECPoint(string strValue, ExpressionSyntax syntax)
@@ -497,9 +562,10 @@ internal partial class MethodConvert
                 break;
             case "char":
                 ConvertExpression(model, expression);
-                ChangeType(StackItemType.ByteString);
+                ConvertCharToUtf8(toByteString: true);
                 break;
             case "string":
+            case "string?":
             case "Neo.SmartContract.Framework.ECPoint":
             case "Neo.SmartContract.Framework.ByteString":
             case "Neo.SmartContract.Framework.UInt160":

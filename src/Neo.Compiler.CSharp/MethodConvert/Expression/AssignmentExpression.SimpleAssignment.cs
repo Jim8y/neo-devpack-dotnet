@@ -102,6 +102,7 @@ internal partial class MethodConvert
         }
 
         ConvertExpression(model, expression.Right);
+        CopyStructValueBeforeStore(model, assignedType, expression.Right);
         if (leaveResultOnStack)
             AddInstruction(OpCode.DUP);
         switch (expression.Left)
@@ -183,6 +184,7 @@ internal partial class MethodConvert
                 EmitIgnoredReceiverIfNeeded(model, property, left.Expression);
                 ConvertExpression(model, left.ArgumentList.Arguments[0].Expression);
                 ConvertExpression(model, right);
+                CopyStructValueBeforeStore(model, property.Type, right);
                 if (leaveResultOnStack)
                 {
                     AddInstruction(OpCode.DUP);
@@ -198,6 +200,7 @@ internal partial class MethodConvert
                 ConvertExpression(model, left.Expression);
                 ConvertExpression(model, left.ArgumentList.Arguments[0].Expression);
                 ConvertExpression(model, right);
+                CopyStructValueBeforeStore(model, property.Type, right);
                 if (leaveResultOnStack)
                 {
                     AddInstruction(OpCode.DUP);
@@ -208,7 +211,7 @@ internal partial class MethodConvert
                     AddInstruction(OpCode.REVERSE3);
                 }
             }
-            CallMethodWithConvention(model, property.SetMethod, CallingConvention.Cdecl);
+            CallMethodWithConvention(model, property.SetMethod, CallingConvention.Cdecl, left.Expression);
         }
         else
         {
@@ -229,6 +232,7 @@ internal partial class MethodConvert
             }
 
             ConvertExpression(model, right);
+            CopyStructValueBeforeStore(model, model.GetTypeInfo(left).Type, right);
             if (leaveResultOnStack)
             {
                 AddInstruction(OpCode.DUP);
@@ -309,6 +313,7 @@ internal partial class MethodConvert
                 {
                     byte index = _context.AddStaticField(field);
                     ConvertExpression(model, right);
+                    CopyStructValueBeforeStore(model, field.Type, right);
                     if (leaveResultOnStack)
                         AddInstruction(OpCode.DUP);
                     AccessSlot(OpCode.STSFLD, index);
@@ -319,6 +324,7 @@ internal partial class MethodConvert
                     ConvertExpression(model, left.Expression);
                     Push(index);
                     ConvertExpression(model, right);
+                    CopyStructValueBeforeStore(model, field.Type, right);
                     if (leaveResultOnStack)
                     {
                         AddInstruction(OpCode.DUP);
@@ -333,6 +339,7 @@ internal partial class MethodConvert
                 {
                     EmitIgnoredReceiverIfNeeded(model, property, left.Expression);
                     ConvertExpression(model, right);
+                    CopyStructValueBeforeStore(model, property.Type, right);
                     if (leaveResultOnStack)
                         AddInstruction(OpCode.DUP);
                 }
@@ -340,6 +347,7 @@ internal partial class MethodConvert
                 {
                     ConvertExpression(model, left.Expression);
                     ConvertExpression(model, right);
+                    CopyStructValueBeforeStore(model, property.Type, right);
                     if (leaveResultOnStack)
                     {
                         AddInstruction(OpCode.DUP);
@@ -350,7 +358,7 @@ internal partial class MethodConvert
                         AddInstruction(OpCode.SWAP);
                     }
                 }
-                CallMethodWithConvention(model, property.SetMethod!, CallingConvention.Cdecl);
+                CallMethodWithConvention(model, property.SetMethod!, CallingConvention.Cdecl, left.Expression);
                 break;
             default:
                 throw CompilationException.UnsupportedSyntax(left, $"Cannot assign to symbol type '{symbol.GetType().Name}'. Only fields, locals, parameters, properties, and discard symbols are supported.");
@@ -442,7 +450,7 @@ internal partial class MethodConvert
             case IPropertySymbol property:
                 if (NeedInstanceConstructor(property.SetMethod!))
                     AccessSlot(OpCode.LDLOC, _tupleAssignmentReceiverSlots[left]);
-                CallMethodWithConvention(model, property.SetMethod!, CallingConvention.Cdecl);
+                CallMethodWithConvention(model, property.SetMethod!, CallingConvention.Cdecl, left.Expression);
                 break;
             default:
                 throw CompilationException.UnsupportedSyntax(left, $"Cannot assign to symbol type '{symbol.GetType().Name}'. Only fields, locals, parameters, properties, and discard symbols are supported.");

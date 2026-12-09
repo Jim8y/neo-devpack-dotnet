@@ -13,12 +13,12 @@ public abstract class Contract_ManifestAttribute(Neo.SmartContract.Testing.Smart
 {
     #region Compiled data
 
-    public static Neo.SmartContract.Manifest.ContractManifest Manifest => Neo.SmartContract.Manifest.ContractManifest.Parse(@"{""name"":""Contract_ManifestAttribute"",""groups"":[],""features"":{},""supportedstandards"":[],""abi"":{""methods"":[{""name"":""reentrantTest"",""parameters"":[{""name"":""value"",""type"":""Integer""}],""returntype"":""Void"",""offset"":0,""safe"":false},{""name"":""_initialize"",""parameters"":[],""returntype"":""Void"",""offset"":170,""safe"":false}],""events"":[]},""permissions"":[],""trusts"":[],""extra"":{""Author"":""core-dev"",""E-mail"":""dev@neo.org"",""Version"":""v3.6.3"",""Description"":""This is a test contract."",""ExtraKey"":""ExtraValue"",""nef"":{""optimization"":""All""}}}");
+    public static Neo.SmartContract.Manifest.ContractManifest Manifest => Neo.SmartContract.Manifest.ContractManifest.Parse(@"{""name"":""Contract_ManifestAttribute"",""groups"":[],""features"":{},""supportedstandards"":[],""abi"":{""methods"":[{""name"":""reentrantTest"",""parameters"":[{""name"":""value"",""type"":""Integer""}],""returntype"":""Void"",""offset"":0,""safe"":false},{""name"":""_initialize"",""parameters"":[],""returntype"":""Void"",""offset"":171,""safe"":false}],""events"":[]},""permissions"":[],""trusts"":[],""extra"":{""Author"":""core-dev"",""E-mail"":""dev@neo.org"",""Version"":""v3.6.3"",""Description"":""This is a test contract."",""ExtraKey"":""ExtraValue"",""nef"":{""optimization"":""All""}}}");
 
     /// <summary>
     /// Optimization: "All"
     /// </summary>
-    public static Neo.SmartContract.NefFile Nef => Convert.FromBase64String(@"TkVGM1Rlc3RpbmdFbmdpbmUAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAALpXAAFY2CYcWQsLE8AMC25vUmVlbnRyYW50Af8AEk00GGBYNDR4JAQiC3gAe7MmBRA00Fg0Y0BXAgN6eBFR0EGb9mfOcHlxaGkRiE4QUdBQEsB4EFHQQFcDAXgRzngQzsFFU4tQQZJd6DFwaNhxDA9BbHJlYWR5IGVudGVyZWRyaSQEauAReBHOeBDOwUVTi1BB5j8YhEBXAAF4Ec54EM7BRVOLUEEvWMXtQFYCCur///8Kpf///xLAYUDd0HXK").AsSerializable<Neo.SmartContract.NefFile>();
+    public static Neo.SmartContract.NefFile Nef => Convert.FromBase64String(@"TkVGM1Rlc3RpbmdFbmdpbmUAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAALtXAAF4SsoUMgM6RVjYJhxZCwsTwAwLbm9SZWVudHJhbnQB/wASTTQeYFg0MDsAE3gkBD0ReAB7syYFEDTFPQZYNFg/QFcAA3p4EVHQeRGIThBR0BHAeBBR0EBXAwF4Ec54EM4QzlCLQdWNXuhwaNhxDA9BbHJlYWR5IGVudGVyZWRyaSQEauAReBHOeBDOEM5Qi0E5DOMKQFcAAXgRzngQzhDOUItBdVT1lEBWAgrr////Cqj///8SwGFAiT3WcA==").AsSerializable<Neo.SmartContract.NefFile>();
 
     #endregion
 
@@ -28,8 +28,15 @@ public abstract class Contract_ManifestAttribute(Neo.SmartContract.Testing.Smart
     /// Unsafe method
     /// </summary>
     /// <remarks>
-    /// Script: VwABWNgmHFkLCxPADAtub1JlZW50cmFudAH/ABJNNBhgWDQ0eCQEIgt4AHuzJgUQNNBYNGNA
+    /// Script: VwABeErKFDIDOkVY2CYcWQsLE8AMC25vUmVlbnRyYW50Af8AEk00HmBYNDA7ABN4JAQ9EXgAe7MmBRA0xT0GWDRYP0A=
     /// INITSLOT 0001 [64 datoshi]
+    /// LDARG0 [2 datoshi]
+    /// DUP [2 datoshi]
+    /// SIZE [4 datoshi]
+    /// PUSH4 [1 datoshi]
+    /// JMPLE 03 [2 datoshi]
+    /// THROW [512 datoshi]
+    /// DROP [2 datoshi]
     /// LDSFLD0 [2 datoshi]
     /// ISNULL [2 datoshi]
     /// JMPIFNOT 1C [2 datoshi]
@@ -42,21 +49,24 @@ public abstract class Contract_ManifestAttribute(Neo.SmartContract.Testing.Smart
     /// PUSHINT16 FF00 [1 datoshi]
     /// PUSH2 [1 datoshi]
     /// PICK [2 datoshi]
-    /// CALL 18 [512 datoshi]
+    /// CALL 1E [512 datoshi]
     /// STSFLD0 [2 datoshi]
     /// LDSFLD0 [2 datoshi]
-    /// CALL 34 [512 datoshi]
+    /// CALL 30 [512 datoshi]
+    /// TRY 0013 [4 datoshi]
     /// LDARG0 [2 datoshi]
     /// JMPIF 04 [2 datoshi]
-    /// JMP 0B [2 datoshi]
+    /// ENDTRY 11 [4 datoshi]
     /// LDARG0 [2 datoshi]
     /// PUSHINT8 7B [1 datoshi]
     /// NUMEQUAL [8 datoshi]
     /// JMPIFNOT 05 [2 datoshi]
     /// PUSH0 [1 datoshi]
-    /// CALL D0 [512 datoshi]
+    /// CALL C5 [512 datoshi]
+    /// ENDTRY 06 [4 datoshi]
     /// LDSFLD0 [2 datoshi]
-    /// CALL 63 [512 datoshi]
+    /// CALL 58 [512 datoshi]
+    /// ENDFINALLY [4 datoshi]
     /// RET [0 datoshi]
     /// </remarks>
     [DisplayName("reentrantTest")]

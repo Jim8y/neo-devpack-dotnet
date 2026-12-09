@@ -1,6 +1,6 @@
 {
-  "Neo.Compiler.CSharp.UnitTests.UnitTest_Initializer.AnonymousObjectCreation_LogsAnonymousMemberValues#1": 3239490,
-  "Neo.Compiler.CSharp.UnitTests.UnitTest_Initializer.Initializer_Test#1": 1052340,
-  "Neo.Compiler.CSharp.UnitTests.UnitTest_Initializer.Initializer_Test#2": 1114290,
-  "Neo.Compiler.CSharp.UnitTests.UnitTest_Initializer.Initializer_Test#3": 1605990
+  "Neo.Compiler.CSharp.UnitTests.UnitTest_Initializer.AnonymousObjectCreation_LogsAnonymousMemberValues#1": 274361,
+  "Neo.Compiler.CSharp.UnitTests.UnitTest_Initializer.Initializer_Test#1": 271705,
+  "Neo.Compiler.CSharp.UnitTests.UnitTest_Initializer.Initializer_Test#2": 272532,
+  "Neo.Compiler.CSharp.UnitTests.UnitTest_Initializer.Initializer_Test#3": 272990
 }

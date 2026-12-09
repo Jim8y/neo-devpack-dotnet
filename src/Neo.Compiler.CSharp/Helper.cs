@@ -48,6 +48,15 @@ namespace Neo.Compiler
             return false;
         }
 
+        public static bool IsFrameworkInitialValueAttribute(this ITypeSymbol? type, INamedTypeSymbol? frameworkAttribute)
+        {
+            if (frameworkAttribute is null) return false;
+            for (; type is not null; type = type.BaseType)
+                if (SymbolEqualityComparer.Default.Equals(type, frameworkAttribute))
+                    return true;
+            return false;
+        }
+
         public static bool IsVirtualMethod(this IMethodSymbol method)
         {
             // Records and value types keep their existing direct override calls and field layout.
@@ -69,12 +78,8 @@ namespace Neo.Compiler
         {
             ThrowIfUnsupportedContractType(type);
 
-            if (type is INamedTypeSymbol { NullableAnnotation: NullableAnnotation.Annotated } namedType)
-            {
-                // use the original type for nullable types, depend on the script to deal with null for value types
-                type = namedType.TypeArguments.Length > 0 ? namedType.TypeArguments[0] : namedType.OriginalDefinition;
-                ThrowIfUnsupportedContractType(type);
-            }
+            // Unwrap Nullable<T> and ignore nullable reference annotations for ABI classification.
+            type = NormalizeAbiType(type);
 
             if (type is IArrayTypeSymbol arrayType)
                 return arrayType.Rank == 1 && arrayType.ElementType.SpecialType == SpecialType.System_Byte
@@ -129,14 +134,13 @@ namespace Neo.Compiler
             if (!IsSupportedContractType(type))
                 return false;
 
-            if (type is INamedTypeSymbol { NullableAnnotation: NullableAnnotation.Annotated } namedType)
-            {
-                type = namedType.TypeArguments.Length > 0 ? namedType.TypeArguments[0] : namedType.OriginalDefinition;
-                return IsSupportedContractType(type);
-            }
-
-            return true;
+            return IsSupportedContractType(NormalizeAbiType(type));
         }
+
+        private static ITypeSymbol NormalizeAbiType(ITypeSymbol type) =>
+            type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } namedType
+                ? namedType.TypeArguments[0]
+                : type.WithNullableAnnotation(NullableAnnotation.NotAnnotated);
 
         private static void ThrowIfUnsupportedContractType(ITypeSymbol type)
         {
@@ -185,6 +189,22 @@ namespace Neo.Compiler
                     _ => StackItemType.Any
                 }
             };
+        }
+
+        /// <summary>
+        /// Returns true when the type is a struct declared in source code. Such a struct is lowered to
+        /// an array that holds its fields, so it has value semantics on top of a reference type.
+        /// </summary>
+        /// <remarks>
+        /// Structs coming from metadata (for example <see cref="BigInteger"/> or the framework integer
+        /// wrappers) are not lowered to arrays and are excluded by the missing syntax reference.
+        /// Tuples are value types lowered the same way, so they are included: a tuple assignment has
+        /// to copy as well.
+        /// </remarks>
+        public static bool IsStructArray(this ITypeSymbol type)
+        {
+            return type is INamedTypeSymbol { IsValueType: true, TypeKind: TypeKind.Struct, SpecialType: SpecialType.None } named
+                && !named.DeclaringSyntaxReferences.IsEmpty;
         }
 
         public static StackItemType GetPatternType(this ITypeSymbol type)
@@ -282,19 +302,12 @@ namespace Neo.Compiler
 
         public static bool InheritsFrom(INamedTypeSymbol child, INamedTypeSymbol parent)
         {
-            string? parentString = parent.ToString();
-            if (parentString == null)
-                return false;
-            while (true)
+            var current = child.BaseType;
+            while (current is not null)
             {
-                if (child.ToString() == parentString)
+                if (SymbolEqualityComparer.Default.Equals(current, parent))
                     return true;
-                if (child.BaseType != null)
-                {
-                    child = child.BaseType;
-                    continue;
-                }
-                break;
+                current = current.BaseType;
             }
             return false;
         }

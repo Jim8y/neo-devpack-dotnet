@@ -604,14 +604,19 @@ public class SecureRandomContract : SmartContract
         var nonce = GetAndIncrementNonce();
         var random = Runtime.GetRandom();
         var blockHash = Ledger.GetBlock(Ledger.CurrentIndex).Hash;
-        var combined = CryptoLib.Sha256(random + nonce + blockHash);
+        var combined = CryptoLib.Sha256(((ByteString)random).Concat((ByteString)nonce).Concat((ByteString)blockHash));
         
-        // Scale to range
-        var value = new BigInteger(combined);
+        // Scale to range. The hash is bytes, and reading it as an integer can give a negative
+        // number, so take the magnitude before scaling.
+        var value = new BigInteger((byte[])combined);
+        if (value < 0) value = -value;
         return (value % (max - min)) + min;
     }
     
-    // Simple commit-reveal pattern for fair randomness
+    // Simple commit-reveal pattern for fair randomness.
+    // The commitment is CryptoLib.Sha256(StdLib.Serialize(new object[] { value, nonce })),
+    // computed off-chain with the same encoding. The nonce has to be random and long enough
+    // that the commitment cannot be brute-forced.
     public static bool CommitChoice(ByteString hashedValue)
     {
         var caller = Runtime.Transaction.Sender;
@@ -625,7 +630,8 @@ public class SecureRandomContract : SmartContract
         var caller = Runtime.Transaction.Sender;
         ExecutionEngine.Assert(Runtime.CheckWitness(caller), "Access denied");
         var commitment = Storage.Get("commit_" + caller);
-        var hash = CryptoLib.Sha256(value + nonce);
+        // Serialize both values: with `value + nonce`, any pair with the same sum would reveal
+        var hash = CryptoLib.Sha256(StdLib.Serialize(new object[] { value, nonce }));
         
         ExecutionEngine.Assert(hash == commitment, "Invalid reveal");
         Storage.Put("reveal_" + caller, value);
@@ -634,7 +640,7 @@ public class SecureRandomContract : SmartContract
     
     private static BigInteger GetAndIncrementNonce()
     {
-        var nonce = (BigInteger)(Storage.Get("nonce") ?? 0);
+        var nonce = Storage.Get("nonce") is ByteString stored ? (BigInteger)stored : 0;
         Storage.Put("nonce", nonce + 1);
         return nonce;
     }
@@ -889,6 +895,22 @@ so that command is available, then run the analysis directly:
 dotnet tool install --global Neo.Compiler.CSharp
 nccs MyContract.csproj --security-analysis
 ```
+
+The analysis works on the compiled script, not on the source, and includes a token
+callback authorization check: every `onNEP17Payment` and `onNEP11Payment` method that
+can reach a storage write without passing a `Runtime.CallingScriptHash` check first
+is reported. The check follows the calls made by the callback, so a write performed by
+a helper method counts as a write of the callback, and it is decided per write with
+dominator analysis (exception handlers included) rather than by the mere presence of a
+check. In practice:
+
+- a `throw`, `return` or `ExecutionEngine.Assert` that depends on the calling script
+  hash protects the writes that come after it, also when the hash is kept in a local
+  variable or the write happens inside a helper method or a loop;
+- a write performed before the check, in a branch the check does not dominate, or in a
+  `catch`/`finally` block that can run without the check is still reported;
+- a comparison that does not stop execution on a mismatch (logging only, for example)
+  is not a check.
 
 #### 3. Security Diagnostic Configuration
 

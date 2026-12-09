@@ -13,6 +13,7 @@ using System;
 using System.Numerics;
 using Neo.SmartContract.Framework.Attributes;
 using Neo.SmartContract.Framework.Native;
+
 namespace Neo.SmartContract.Framework;
 
 public static class ByteStringExtension
@@ -24,7 +25,7 @@ public static class ByteStringExtension
     /// <returns>True if is number</returns>
     public static bool IsNumber(this ByteString byteString)
     {
-        for (BigInteger i = 0; i < byteString.Length; i++)
+        for (BigInteger i = 0; i < byteString.Length; ++i)
         {
             BigInteger value = byteString[i];
             if (!value.Within(48, 58)) return false;
@@ -39,7 +40,7 @@ public static class ByteStringExtension
     /// <returns>True if is Alpha character</returns>
     public static bool IsLowerAlphabet(this ByteString byteString)
     {
-        for (BigInteger i = 0; i < byteString.Length; i++)
+        for (BigInteger i = 0; i < byteString.Length; ++i)
         {
             BigInteger value = byteString[i];
             if (!value.Within(97, 123)) return false;
@@ -54,7 +55,7 @@ public static class ByteStringExtension
     /// <returns>True if is Alpha character</returns>
     public static bool IsUpperAlphabet(this ByteString byteString)
     {
-        for (BigInteger i = 0; i < byteString.Length; i++)
+        for (BigInteger i = 0; i < byteString.Length; ++i)
         {
             BigInteger value = byteString[i];
             if (!value.Within(65, 91)) return false;
@@ -69,7 +70,7 @@ public static class ByteStringExtension
     /// <returns>True if is Alpha character</returns>
     public static bool IsAlphabet(this ByteString byteString)
     {
-        for (BigInteger i = 0; i < byteString.Length; i++)
+        for (BigInteger i = 0; i < byteString.Length; ++i)
         {
             BigInteger value = byteString[i];
             if (!(value | 0x20).Within(97, 123))
@@ -117,9 +118,7 @@ public static class ByteStringExtension
     /// <returns>True if starts with</returns>
     public static bool StartsWith(this ByteString byteString, ByteString toFind)
     {
-        BigInteger toLength = toFind.Length;
-        if (toLength > byteString.Length) return false;
-        return byteString.Take(toLength) == toFind;
+        return ((string)byteString).StartsWith((string)toFind);
     }
 
     /// <summary>
@@ -130,9 +129,7 @@ public static class ByteStringExtension
     /// <returns>True if ends with</returns>
     public static bool EndsWith(this ByteString byteString, ByteString toFind)
     {
-        var toLength = toFind.Length;
-        if (toLength > byteString.Length) return false;
-        return byteString.Last(toLength) == toFind;
+        return ((string)byteString).EndsWith((string)toFind);
     }
 
     /// <summary>
@@ -184,6 +181,17 @@ public static class ByteStringExtension
     [OpCode(OpCode.CAT)]
     [OpCode(OpCode.CONVERT, StackItemType.ByteString)]
     public extern static ByteString Concat(this ByteString first, ByteString second);
+
+    /// <summary>
+    /// Returns ByteString from start to end, Faults if start or start + count out of range.
+    /// </summary>
+    [OpCode(OpCode.OVER)]
+    [OpCode(OpCode.SIZE)]
+    [OpCode(OpCode.SWAP)]
+    [OpCode(OpCode.SUB)]
+    [OpCode(OpCode.RIGHT)]
+    [OpCode(OpCode.CONVERT, StackItemType.ByteString)]
+    public extern static ByteString Substring(this ByteString source, BigInteger start);
 
     /// <summary>
     /// Returns ByteString from start to start + count. Faults if start or start + count out of range.

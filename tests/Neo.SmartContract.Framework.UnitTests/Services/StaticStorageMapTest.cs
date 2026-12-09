@@ -44,14 +44,14 @@ namespace Neo.SmartContract.Framework.UnitTests.Services
             Contract.Teststoragemap_Putbyteprefix(255);
             Assert.AreEqual(123, Contract.Teststoragemap_Getbyteprefix(255));
 
-            var negativePrefixException = Assert.ThrowsExactly<TestException>(() => Contract.Teststoragemap_Putbyteprefix(-128));
-            Assert.IsInstanceOfType<OverflowException>(negativePrefixException.InnerException);
-
             Contract.Teststoragemap_Putbyteprefix(127);
             Assert.AreEqual(123, Contract.Teststoragemap_Getbyteprefix(127));
 
-            var exception = Assert.ThrowsExactly<TestException>(() => Contract.Teststoragemap_Putbyteprefix(256));
-            Assert.IsInstanceOfType<InvalidOperationException>(exception.InnerException);
+            // The exported byte parameter is range checked at the ABI boundary, so a value that
+            // does not fit in a byte faults before it reaches the VM and is no longer truncated
+            // to the low byte.
+            Assert.ThrowsExactly<TestException>(() => Contract.Teststoragemap_Putbyteprefix(-128));
+            Assert.ThrowsExactly<TestException>(() => Contract.Teststoragemap_Putbyteprefix(256));
         }
     }
 }

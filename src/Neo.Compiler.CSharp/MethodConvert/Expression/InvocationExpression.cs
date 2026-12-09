@@ -48,7 +48,9 @@ internal partial class MethodConvert
             case IEventSymbol @event:
                 ConvertEventInvocationExpression(model, @event, arguments);
                 break;
-            case IMethodSymbol method:
+            // ((Func<int, int>)Method)(x) invokes the delegate created by the cast, although
+            // Roslyn reports Method itself as the symbol of the cast.
+            case IMethodSymbol method when UnwrapParentheses(expression.Expression) is not CastExpressionSyntax:
                 ConvertMethodInvocationExpression(model, method, expression.Expression, arguments);
                 break;
             default:
@@ -103,11 +105,12 @@ internal partial class MethodConvert
     /// <example><see href="https://github.com/neo-project/neo-devpack-dotnet/blob/master/examples/Example.SmartContract.Event/Event.cs"/></example>
     private void ConvertEventInvocationExpression(SemanticModel model, IEventSymbol symbol, ArgumentSyntax[] arguments)
     {
-        EmitPackedItemsLeftToRight(
-            arguments,
-            argument => ConvertExpression(model, argument.Expression),
-            OpCode.PACK,
-            argument => CanDeferExpressionEmission(model, argument.Expression));
+        // The manifest declares event arguments in delegate parameter order.
+        // PrepareArgumentsForMethod also handles named arguments, params, and optional defaults.
+        IMethodSymbol invoke = ((INamedTypeSymbol)symbol.Type).DelegateInvokeMethod!;
+        PrepareArgumentsForMethod(model, invoke, arguments);
+        Push(invoke.Parameters.Length);
+        AddInstruction(OpCode.PACK);
         Push(symbol.GetDisplayName());
         CallInteropMethod(ApplicationEngine.System_Runtime_Notify);
     }
@@ -127,6 +130,8 @@ internal partial class MethodConvert
         switch (expression)
         {
             case IdentifierNameSyntax:
+            case GenericNameSyntax:
+                // Example: Method(x), Method<int>(x)
                 CallMethodWithInstanceExpression(model, symbol, null, arguments);
                 break;
             case MemberAccessExpressionSyntax syntax:

@@ -1,13 +1,13 @@
 {
-  "Neo.Compiler.CSharp.UnitTests.UnitTest_Record.Test_CreateRecord#1": 1618560,
-  "Neo.Compiler.CSharp.UnitTests.UnitTest_Record.Test_CreateRecord2#1": 1618590,
-  "Neo.Compiler.CSharp.UnitTests.UnitTest_Record.Test_CreateRecordWithExtras#1": 1618380,
-  "Neo.Compiler.CSharp.UnitTests.UnitTest_Record.Test_DeconstructRecord#1": 1680240,
-  "Neo.Compiler.CSharp.UnitTests.UnitTest_Record.Test_DerivedRecordWith#1": 3579240,
-  "Neo.Compiler.CSharp.UnitTests.UnitTest_Record.Test_RecordEquality#1": 2190480,
-  "Neo.Compiler.CSharp.UnitTests.UnitTest_Record.Test_RecordStructIsolation#1": 2296170,
-  "Neo.Compiler.CSharp.UnitTests.UnitTest_Record.Test_RecordStructWith#1": 2252460,
-  "Neo.Compiler.CSharp.UnitTests.UnitTest_Record.Test_UpdateRecord#1": 2005260,
-  "Neo.Compiler.CSharp.UnitTests.UnitTest_Record.Test_UpdateRecord2#1": 2576010,
-  "Neo.Compiler.CSharp.UnitTests.UnitTest_Record.Test_WithRecordExtras#1": 2543700
+  "Neo.Compiler.CSharp.UnitTests.UnitTest_Record.Test_CreateRecord#1": 272100,
+  "Neo.Compiler.CSharp.UnitTests.UnitTest_Record.Test_CreateRecord2#1": 272107,
+  "Neo.Compiler.CSharp.UnitTests.UnitTest_Record.Test_CreateRecordWithExtras#1": 271764,
+  "Neo.Compiler.CSharp.UnitTests.UnitTest_Record.Test_DeconstructRecord#1": 272966,
+  "Neo.Compiler.CSharp.UnitTests.UnitTest_Record.Test_DerivedRecordWith#1": 276502,
+  "Neo.Compiler.CSharp.UnitTests.UnitTest_Record.Test_RecordEquality#1": 273240,
+  "Neo.Compiler.CSharp.UnitTests.UnitTest_Record.Test_RecordStructIsolation#1": 276073,
+  "Neo.Compiler.CSharp.UnitTests.UnitTest_Record.Test_RecordStructWith#1": 275493,
+  "Neo.Compiler.CSharp.UnitTests.UnitTest_Record.Test_UpdateRecord#1": 273138,
+  "Neo.Compiler.CSharp.UnitTests.UnitTest_Record.Test_UpdateRecord2#1": 273913,
+  "Neo.Compiler.CSharp.UnitTests.UnitTest_Record.Test_WithRecordExtras#1": 273835
 }

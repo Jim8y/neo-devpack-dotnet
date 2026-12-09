@@ -1,15 +1,15 @@
 {
-  "Neo.Compiler.CSharp.UnitTests.UnitTest_Inline.Test_ArrowMethod#1": 987030,
-  "Neo.Compiler.CSharp.UnitTests.UnitTest_Inline.Test_ArrowMethodNoReturn#1": 1004220,
-  "Neo.Compiler.CSharp.UnitTests.UnitTest_Inline.Test_Inline#1": 1048980,
-  "Neo.Compiler.CSharp.UnitTests.UnitTest_Inline.Test_Inline#2": 1050420,
-  "Neo.Compiler.CSharp.UnitTests.UnitTest_Inline.Test_Inline#3": 1052340,
-  "Neo.Compiler.CSharp.UnitTests.UnitTest_Inline.Test_InlineCallerParameterScope#1": 1048500,
-  "Neo.Compiler.CSharp.UnitTests.UnitTest_Inline.Test_InlineCallerParameterScope#2": 1048380,
-  "Neo.Compiler.CSharp.UnitTests.UnitTest_Inline.Test_InlineExtensionMethodReceiver#1": 1001045560,
-  "Neo.Compiler.CSharp.UnitTests.UnitTest_Inline.Test_InlineExtensionMethodReceiver#2": 1048590,
-  "Neo.Compiler.CSharp.UnitTests.UnitTest_Inline.Test_NestedInline#1": 1072260,
-  "Neo.Compiler.CSharp.UnitTests.UnitTest_Inline.Test_NoInline#1": 1068300,
-  "Neo.Compiler.CSharp.UnitTests.UnitTest_Inline.Test_NoInline#2": 1071600,
-  "Neo.Compiler.CSharp.UnitTests.UnitTest_Inline.Test_NoInline#3": 1073520
+  "Neo.Compiler.CSharp.UnitTests.UnitTest_Inline.Test_ArrowMethod#1": 271290,
+  "Neo.Compiler.CSharp.UnitTests.UnitTest_Inline.Test_ArrowMethodNoReturn#1": 271342,
+  "Neo.Compiler.CSharp.UnitTests.UnitTest_Inline.Test_Inline#1": 271172,
+  "Neo.Compiler.CSharp.UnitTests.UnitTest_Inline.Test_Inline#2": 271424,
+  "Neo.Compiler.CSharp.UnitTests.UnitTest_Inline.Test_Inline#3": 272033,
+  "Neo.Compiler.CSharp.UnitTests.UnitTest_Inline.Test_InlineCallerParameterScope#1": 271701,
+  "Neo.Compiler.CSharp.UnitTests.UnitTest_Inline.Test_InlineCallerParameterScope#2": 271615,
+  "Neo.Compiler.CSharp.UnitTests.UnitTest_Inline.Test_InlineExtensionMethodReceiver#1": 1000100610,
+  "Neo.Compiler.CSharp.UnitTests.UnitTest_Inline.Test_InlineExtensionMethodReceiver#2": 271797,
+  "Neo.Compiler.CSharp.UnitTests.UnitTest_Inline.Test_NestedInline#1": 272287,
+  "Neo.Compiler.CSharp.UnitTests.UnitTest_Inline.Test_NoInline#1": 271782,
+  "Neo.Compiler.CSharp.UnitTests.UnitTest_Inline.Test_NoInline#2": 272040,
+  "Neo.Compiler.CSharp.UnitTests.UnitTest_Inline.Test_NoInline#3": 272634
 }

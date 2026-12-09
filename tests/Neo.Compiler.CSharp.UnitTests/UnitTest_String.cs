@@ -223,15 +223,32 @@ namespace Neo.Compiler.CSharp.UnitTests
         }
 
         [TestMethod]
+        public void Test_TestContainsUtf8()
+        {
+            Assert.IsTrue(Contract.TestContainsUtf8("hello é world"));
+            Assert.IsFalse(Contract.TestContainsUtf8("hello world"));
+            Assert.IsFalse(Contract.TestContainsUtf8(""));
+            Assert.IsTrue(Contract.TestContainsUtf8MultiByte("abc éx def"));
+            Assert.IsFalse(Contract.TestContainsUtf8MultiByte("abc ex def"));
+        }
+
+        [TestMethod]
+        public void Test_TestEndsWithUtf8()
+        {
+            Assert.IsTrue(Contract.TestEndsWithUtf8("hello é"));
+            Assert.IsFalse(Contract.TestEndsWithUtf8("hello e"));
+            Assert.IsFalse(Contract.TestEndsWithUtf8(""));
+            Assert.IsTrue(Contract.TestEndsWithUtf8("é"));
+        }
+
+        [TestMethod]
         public void Test_TestCompare()
         {
             var compare = Contract_String.Manifest.Abi.GetMethod("testCompare", 2);
             Assert.IsNotNull(compare);
 
             Assert.AreEqual(0, Contract.TestCompare("alpha", "alpha"));
-
             Assert.IsTrue(Contract.TestCompare("alpha", "beta") < 0);
-
             Assert.IsTrue(Contract.TestCompare("beta", "alpha") > 0);
         }
 
@@ -263,7 +280,6 @@ namespace Neo.Compiler.CSharp.UnitTests
         public void Test_TestIndexOf()
         {
             Assert.AreEqual(6, Contract.TestIndexOf("hello world"));
-
             Assert.AreEqual(-1, Contract.TestIndexOf("hello"));
         }
 
@@ -292,9 +308,7 @@ namespace Neo.Compiler.CSharp.UnitTests
             Assert.IsNotNull(method);
 
             Assert.AreEqual(6, Contract.TestLastIndexOf("hello world"));
-
             Assert.AreEqual(-1, Contract.TestLastIndexOf("hello"));
-
             Assert.AreEqual(12, Contract.TestLastIndexOf("world hello world"));
         }
 
@@ -314,7 +328,6 @@ namespace Neo.Compiler.CSharp.UnitTests
             // Empty search value
             Assert.AreEqual(3, Contract.TestLastIndexOfValue("abc", ""));
             Assert.AreEqual(-1, Contract.TestLastIndexOfValue("", "abc"));
-
             Assert.AreEqual(0, Contract.TestLastIndexOfValue("", ""));
         }
 
@@ -328,16 +341,12 @@ namespace Neo.Compiler.CSharp.UnitTests
         public void Test_TestTrim()
         {
             Assert.AreEqual("Hello, World!", Contract.TestTrim("  Hello, World!  "));
-
             Assert.AreEqual("No Trim", Contract.TestTrim("No Trim"));
-
             Assert.AreEqual("", Contract.TestTrim("   "));
 
             // Test various whitespace characters
             Assert.AreEqual("Trim Test", Contract.TestTrim("\t\n\r Trim Test \t\n\r"));
-
             Assert.AreEqual("Multiple Spaces", Contract.TestTrim("   Multiple Spaces   "));
-
             Assert.AreEqual("Mix of Whitespace", Contract.TestTrim(" \t \n \r Mix of Whitespace \r \n \t "));
         }
 
@@ -355,7 +364,6 @@ namespace Neo.Compiler.CSharp.UnitTests
         public void Test_TestTrimStartChar()
         {
             Assert.AreEqual("Hello", Contract.TestTrimStartChar("***Hello", '*'));
-
             Assert.AreEqual("Hello", Contract.TestTrimStartChar("Hello", '*'));
         }
 
@@ -363,17 +371,15 @@ namespace Neo.Compiler.CSharp.UnitTests
         public void Test_TestTrimEnd()
         {
             Assert.AreEqual("Hello", Contract.TestTrimEnd("Hello   "));
-
             Assert.AreEqual("Hello", Contract.TestTrimEnd("Hello"));
-
             Assert.AreEqual("", Contract.TestTrimEnd("   "));
+            Assert.AreEqual("\t\n Hello", Contract.TestTrimEnd("\t\n Hello\n\t\r"));
         }
 
         [TestMethod]
         public void Test_TestTrimEndChar()
         {
             Assert.AreEqual("Hello", Contract.TestTrimEndChar("Hello***", '*'));
-
             Assert.AreEqual("Hello", Contract.TestTrimEndChar("Hello", '*'));
         }
 
@@ -456,11 +462,8 @@ namespace Neo.Compiler.CSharp.UnitTests
         public void Test_TestConcat()
         {
             Assert.AreEqual("HelloWorld", Contract.TestConcat("Hello", "World"));
-
             Assert.AreEqual("Test", Contract.TestConcat("Test", null));
-
             Assert.AreEqual("Test", Contract.TestConcat(null, "Test"));
-
             Assert.AreEqual("", Contract.TestConcat(null, null));
 
             // Test with empty strings
@@ -845,6 +848,25 @@ namespace Neo.Compiler.CSharp.UnitTests
         {
             Assert.AreEqual("neo compiler\npreview", Contract.TestStringBuilderAppendBuilder());
         }
+        [TestMethod]
+        public void Test_StringBuilderRangeConstructor()
+        {
+            Assert.AreEqual("ell!", Contract.TestStringBuilderRange("hello", 1, 3));
+            Assert.AreEqual("world!", Contract.TestStringBuilderRange("hello world", 6, 5));
+            Assert.AreEqual("!", Contract.TestStringBuilderRange("hello", 2, 0));
+            Assert.AreEqual("hello!", Contract.TestStringBuilderRange("hello", 0, 5));
+            Assert.ThrowsExactly<TestException>(() => Contract.TestStringBuilderRange("hello", 100, 5));
+            Assert.ThrowsExactly<TestException>(() => Contract.TestStringBuilderRange("hello", 3, 100));
+            Assert.ThrowsExactly<TestException>(() => Contract.TestStringBuilderRange("hello", -1, 2));
+            Assert.ThrowsExactly<TestException>(() => Contract.TestStringBuilderRange("hello", 1, -1));
+        }
+
+        [TestMethod]
+        public void Test_StringBuilderNamedConstructorArguments()
+        {
+            Assert.AreEqual("hiell", Contract.TestStringBuilderNamedArguments());
+        }
+
         private static string[] ConvertToStrings(IList<object>? items)
         {
             if (items is null)

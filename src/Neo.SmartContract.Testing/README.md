@@ -35,6 +35,8 @@ The **Neo.SmartContract.Testing** project is designed to facilitate the developm
     - [Example of use](#example-of-use)
 - [Coverage Calculation](#coverage-calculation)
     - [Example of use](#example-of-use)
+- [Fuzz testing](#fuzz-testing)
+    - [Example of use](#example-of-use)
 - [Known limitations](#known-limitations)
 
 ### Installation and configuration
@@ -137,7 +139,8 @@ Execution tracing is opt-in and does not change the existing runtime log or noti
 var engine = new TestEngine(true)
 {
     Verbose = VerboseLevel.Trace,
-    TraceOutput = Console.Out
+    TraceOutput = Console.Out,
+    TraceColors = !Console.IsOutputRedirected // optional: ANSI colors for terminals
 };
 
 contract.Invoke();
@@ -145,10 +148,26 @@ contract.Invoke();
 
 | Level | Output |
 | --- | --- |
-| `None` | No tracing. |
-| `Basic` | Execution start/result, consumed gas, contract logs, and notifications. Fault summaries are written before `TestException` is thrown. |
+| `None` | No tracing. Nothing is formatted or written, so execution speed is unaffected. |
+| `Basic` | Execution start/result, consumed gas, contract logs, and notifications. Fault summaries (including the error message) are written before `TestException` is thrown. |
 | `Detailed` | Everything in `Basic`, plus contract calls/returns and storage reads, writes, and deletes. |
-| `Trace` | Everything in `Detailed`, plus each instruction's script hash, offset, opcode, gas, and evaluation stack. |
+| `Trace` | Everything in `Detailed`, plus each instruction's offset, opcode, gas consumed so far, gas consumed since the previous instruction (`delta`), and evaluation stack. |
+
+Every line starts with a fixed-width event name, followed by the details in aligned columns; lines are indented by two spaces per call depth, so nested contract calls read as a tree (depth 1, the entry script, is not indented):
+
+```text
+EXECUTION START script=0x812a37370de6b042efdba82178327bb709fe04c8
+CALL            depth=1 script=0x812a37370de6b042efdba82178327bb709fe04c8
+INSTRUCTION     depth=1 offset=   0 opcode=PUSH1        gas=         0 delta=0      stack=[]
+  CALL            depth=2 script=0x87b7f142a49200b8559648300c83be0b7e040b66
+  INSTRUCTION     depth=2 offset=   3 opcode=SYSCALL      gas=       226 delta=226   stack=[]
+  STORAGE WRITE   depth=2 script=0x87b7f142a49200b8559648300c83be0b7e040b66 key=0x6B6579 value=0x76616C7565
+  LOG             depth=2 script=0x87b7f142a49200b8559648300c83be0b7e040b66 message=hello
+RETURN          depth=1 script=0x812a37370de6b042efdba82178327bb709fe04c8
+EXECUTION END   state=HALT gas=3311332 results=1
+```
+
+With `TraceColors = true` the event names are wrapped in ANSI colors (bold for execution start/end, cyan for calls, magenta for returns, dim for instructions and reads, yellow for writes, red for deletes and faults, green for logs and events); the details stay plain. Enable it only when `TraceOutput` is a terminal, never for files or a `StringWriter`. The layout is produced by `ExecutionTraceFormatter`, which can be reused to parse or post-process traces.
 
 Instruction gas is measured immediately before the instruction executes. Stack output is bounded to the top eight items, and byte strings and buffers are bounded to their first 16 bytes. Assign a `StringWriter` to `TraceOutput` to capture traces in tests without writing to the console.
 
@@ -565,6 +584,48 @@ public class CoverageContractTests
     }
 }
 ```
+
+### Fuzz testing
+
+The fuzz attributes (`FuzzTest`, `FuzzInt`, `FuzzAmount`, `FuzzString` and `FuzzUInt160` in `Neo.SmartContract.Testing.Attributes`) run a test method once per generated input. They derive from `TestMethodAttribute`, so no `[TestMethod]` is needed, and the generated sequence only depends on the seed: a failing row shows its values in the test name and is replayed by running the test again. Each row gets a new test class instance, so with `TestBase<T>` every row runs against a fresh `TestEngine` and a fresh deploy.
+
+| Attribute | Generates |
+|-----------|-----------|
+| `[FuzzTest(iterations = 20, seed = ...)]` | One value per parameter, from its type (`int`, `BigInteger`, `string`, `byte[]`, `UInt160`, `UInt256`, ...) |
+| `[FuzzInt(count = 10, seed = ..., Min = ..., Max = ...)]` | `int` in the inclusive range |
+| `[FuzzAmount(count = 10, seed = ..., Min = "0", Max = "1000000000000000000")]` | `BigInteger` in the inclusive range |
+| `[FuzzString(count = 10, seed = ..., MaxLength = 64)]` | `string` of at most `MaxLength` characters |
+| `[FuzzUInt160(count = 10, seed = ...)]` | Random script hash |
+
+#### Example of use
+
+```csharp
+using Neo.SmartContract.Testing.Attributes;
+using Neo.SmartContract.Testing.Exceptions;
+using System.Numerics;
+
+[TestClass]
+public class Nep17FuzzTests : TestBase<Nep17Contract>
+{
+    // 40 rows with a random amount in [0, 2000]; Alice holds 1000, so both paths are exercised.
+    [FuzzAmount(count: 40, seed: 0x5EED, Min = "0", Max = "2000")]
+    public void Burn_RandomAmount_NeverUnderflows(BigInteger amount)
+    {
+        Engine.SetTransactionSigners(Contract.Minter!); // minting and burning require the token's owner or minter
+        Contract.Mint(TestEngine.AliceAccount, 1000);
+        BigInteger supply = Contract.TotalSupply!.Value;
+
+        if (amount <= 1000) Contract.Burn(TestEngine.AliceAccount, amount);
+        else Assert.ThrowsExactly<TestException>(() => Contract.Burn(TestEngine.AliceAccount, amount));
+
+        // The supply is reduced by the burned amount, or untouched if the burn was rejected.
+        BigInteger expected = amount <= 1000 ? supply - amount : supply;
+        Assert.AreEqual(expected, Contract.TotalSupply!.Value);
+    }
+}
+```
+
+Write the body as an invariant that holds for every generated input, bound the domain to the region the contract can reach, pin found values as `[DataRow]` tests and fuzz the signer with `SetTransactionSigners` to test access control. The complete guide, including NEP-17 `Transfer`, `Mint` and `Burn` examples, is in [docs/testing/fuzz-testing.md](../../docs/testing/fuzz-testing.md).
 
 ### Known limitations
 

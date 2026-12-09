@@ -13,6 +13,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Neo.Extensions;
 using Neo.SmartContract.Testing;
 using Neo.SmartContract.Testing.Exceptions;
+using System.Numerics;
 using System.Reflection;
 
 namespace Neo.SmartContract.Framework.UnitTests
@@ -101,9 +102,21 @@ namespace Neo.SmartContract.Framework.UnitTests
         [TestMethod]
         public void Test_ByteToByteArray()
         {
-            CollectionAssert.AreEqual(new byte[] { 0x01 }, Contract.TestByteToByteArray(0x01));
+            foreach (byte value in new byte[] { 0, 1, 127, 128, 150, 200, 255 })
+            {
+                var result = Contract.TestByteToByteArray(value);
+                CollectionAssert.AreEqual(new BigInteger(value).ToByteArray(), result);
+                Assert.AreEqual(value, new BigInteger(result!));
+            }
+        }
 
-            CollectionAssert.AreEqual(new byte[] { 0x00 }, Contract.TestByteToByteArray(0x00));
+        [TestMethod]
+        public void Test_ByteToByteArrayRemainsMutable()
+        {
+            // The result must stay a mutable Buffer, as before this method was fixed, so contracts
+            // that write into the returned array keep working.
+            CollectionAssert.AreEqual(new byte[] { 0x2A }, Contract.TestByteToByteArrayMutation(0x01));
+            CollectionAssert.AreEqual(new byte[] { 0x2A, 0x00 }, Contract.TestByteToByteArrayMutation(200));
         }
 
         [TestMethod]
@@ -169,6 +182,12 @@ namespace Neo.SmartContract.Framework.UnitTests
             Assert.ThrowsExactly<TestException>(() => Contract.BigIntegerAsByte(128));
 
             Assert.ThrowsExactly<TestException>(() => Contract.BigIntegerAsByte(-129));
+
+            foreach (var value in new[] { -127, -1, 1, 126 })
+                Assert.AreEqual(value, Contract.BigIntegerAsByte(value));
+
+            foreach (var value in new[] { -256, 255, 256 })
+                Assert.ThrowsExactly<TestException>(() => Contract.BigIntegerAsByte(value));
         }
 
         [TestMethod]
@@ -183,6 +202,12 @@ namespace Neo.SmartContract.Framework.UnitTests
             Assert.ThrowsExactly<TestException>(() => Contract.IntAsByte(128));
 
             Assert.ThrowsExactly<TestException>(() => Contract.IntAsByte(-129));
+
+            foreach (var value in new[] { -127, -1, 1, 126 })
+                Assert.AreEqual(value, Contract.IntAsByte(value));
+
+            foreach (var value in new[] { -256, 255, 256 })
+                Assert.ThrowsExactly<TestException>(() => Contract.IntAsByte(value));
         }
 
         [TestMethod]
@@ -209,6 +234,12 @@ namespace Neo.SmartContract.Framework.UnitTests
 
 
             Assert.ThrowsExactly<TestException>(() => Contract.BigIntegerAsSbyte(-129));
+
+            foreach (var value in new[] { -127, -1, 1, 126 })
+                Assert.AreEqual(value, Contract.BigIntegerAsSbyte(value));
+
+            foreach (var value in new[] { -256, 255 })
+                Assert.ThrowsExactly<TestException>(() => Contract.BigIntegerAsSbyte(value));
         }
 
         [TestMethod]
@@ -233,6 +264,12 @@ namespace Neo.SmartContract.Framework.UnitTests
 
 
             Assert.ThrowsExactly<TestException>(() => Contract.IntAsSbyte(-129));
+
+            foreach (var value in new[] { -127, -1, 1, 126 })
+                Assert.AreEqual(value, Contract.IntAsSbyte(value));
+
+            foreach (var value in new[] { -256, 255 })
+                Assert.ThrowsExactly<TestException>(() => Contract.IntAsSbyte(value));
         }
     }
 }

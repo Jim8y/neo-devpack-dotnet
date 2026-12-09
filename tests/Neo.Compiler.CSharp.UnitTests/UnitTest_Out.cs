@@ -19,6 +19,12 @@ namespace Neo.Compiler.CSharp.UnitTests
     [TestClass]
     public class UnitTest_Out : DebugAndTestBase<Contract_Out>
     {
+        [TestMethod]
+        public void Test_RefCapturedLocal()
+        {
+            Assert.AreEqual(88, Contract.TestRefCapturedLocal());
+        }
+
 
         // The by-ref dispatch contract grew past the default 20 GAS deployment budget;
         // raise the transaction fee for this test class only.
@@ -174,6 +180,31 @@ namespace Neo.Compiler.CSharp.UnitTests
             Assert.AreEqual(2, Contract.TestInstanceFieldRefAliases());
             Assert.AreEqual(111, Contract.TestDistinctInstanceFieldRefs());
             Assert.AreEqual(12311, Contract.TestRecursiveRefAliases());
+        }
+
+        [TestMethod]
+        public void Test_ByRefFieldIntermediateWrites()
+        {
+            Assert.AreEqual(750, Contract.TestRefStaticFieldIntermediateWrite());
+            Assert.AreEqual(750, Contract.TestRefInstanceFieldIntermediateWrite());
+        }
+
+        [TestMethod]
+        public void Test_RecursiveOutLocalKeepsCallerFrame()
+        {
+            Assert.AreEqual(2, Contract.TestRecursiveOutLocalFrame());
+        }
+
+        [TestMethod]
+        public void Test_RecursiveOutLocalAfterCatch()
+        {
+            Assert.AreEqual(1, Contract.TestRecursiveOutLocalAfterCatch());
+        }
+
+        [TestMethod]
+        public void Test_RecursiveRefParameterKeepsCallerFrame()
+        {
+            Assert.AreEqual(79907, Contract.TestRecursiveRefParameterFrame());
         }
 
         [TestMethod]

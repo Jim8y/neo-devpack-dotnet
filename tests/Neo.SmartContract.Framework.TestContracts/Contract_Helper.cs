@@ -76,6 +76,13 @@ namespace Neo.SmartContract.Framework.UnitTests.TestClasses
             return a.ToByteArray();
         }
 
+        public static byte[] TestByteToByteArrayMutation(byte a)
+        {
+            var result = a.ToByteArray();
+            result[0] = 0x2A;
+            return result;
+        }
+
         public static byte[] testReverse()
         {
             var result = (new byte[] { 0x01, 0x02, 0x03 }).Reverse();
@@ -129,9 +136,13 @@ namespace Neo.SmartContract.Framework.UnitTests.TestClasses
         }
 
 
-        public static byte BigIntegerAsByte(BigInteger value) => value.AsByte();
+        // AsByte keeps its historical VM behaviour: it accepts any single-byte VM integer, negative
+        // values included, and returns it unchanged. An exported fixed-width return type is range
+        // checked against the declared type, so these wrappers return BigInteger to observe the
+        // values AsByte actually produces.
+        public static BigInteger BigIntegerAsByte(BigInteger value) => value.AsByte();
 
-        public static byte IntAsByte(int value) => value.AsByte();
+        public static BigInteger IntAsByte(int value) => value.AsByte();
 
         public static sbyte BigIntegerAsSbyte(BigInteger value) => value.AsSbyte();
 

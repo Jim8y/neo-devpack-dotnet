@@ -29,6 +29,7 @@ using System.ComponentModel;
 using System.IO;
 using System.Linq;
 using System.Text;
+using ContractParameterType = Neo.SmartContract.ContractParameterType;
 using Diagnostic = Microsoft.CodeAnalysis.Diagnostic;
 using ECPoint = Neo.Cryptography.ECC.ECPoint;
 
@@ -39,6 +40,11 @@ namespace Neo.Compiler
         private readonly CompilationEngine _engine;
         private readonly INamedTypeSymbol _targetContract;
         private readonly INamedTypeSymbol? _frameworkSafeAttribute;
+        private readonly INamedTypeSymbol? _frameworkInitialValueAttribute;
+        private readonly Dictionary<INamedTypeSymbol, ContractParameterType> _frameworkInitialValueTypes = new(SymbolEqualityComparer.Default);
+        // Manifest attributes contribute permissions, trusts, standards and metadata to the manifest,
+        // so they are only honoured when their symbol comes from the trusted framework reference.
+        private readonly Dictionary<string, INamedTypeSymbol> _frameworkManifestAttributes = new(StringComparer.Ordinal);
         private readonly System.Collections.Generic.List<INamedTypeSymbol>? _nonDependencies;
         internal CompilationOptions Options => _engine.Options;
         private string? _displayName, _className;
@@ -47,12 +53,14 @@ namespace Neo.Compiler
         private readonly System.Collections.Generic.List<AbiMethod> _methodsExported = new();
         private readonly System.Collections.Generic.List<AbiEvent> _eventsExported = new();
         private readonly PermissionBuilder _permissions = new();
+        private readonly System.Collections.Generic.List<(string Contract, string[] Methods)> _declaredPermissions = new();
         private readonly HashSet<string> _trusts = new();
         private readonly JObject _manifestExtra = new();
         // We can not reuse these converted methods as the offsets are determined while converting
         private readonly MethodConvertCollection _methodsConverted = new();
         private readonly MethodConvertCollection _methodsForward = new();
         private readonly System.Collections.Generic.List<MethodConvert> _methodsByRefAliases = new();
+        private readonly System.Collections.Generic.List<MethodConvert> _contextualLambdas = new();
         private readonly Dictionary<(MethodConvert Method, int Signature), MethodConvert> _byRefAliasMethods = new();
         private readonly System.Collections.Generic.List<IReadOnlyDictionary<byte, byte>> _byRefAliasSignatures = new();
         private readonly System.Collections.Generic.List<MethodToken> _methodTokens = new();
@@ -60,6 +68,7 @@ namespace Neo.Compiler
         private readonly System.Collections.Generic.List<byte> _anonymousStaticFields = new();
         private readonly Dictionary<ITypeSymbol, byte> _vtables = new(SymbolEqualityComparer.Default);
         private readonly Dictionary<ISymbol, byte> _capturedStaticFields = new(SymbolEqualityComparer.Default);
+        private readonly Dictionary<ISymbol, byte> _byRefInstanceBindings = new(SymbolEqualityComparer.Default);
         private readonly ConcurrentDictionary<IMethodSymbol, bool> _needInstanceConstructorCache = new(SymbolEqualityComparer.Default);
         internal readonly struct OutSyncTarget
         {
@@ -105,18 +114,110 @@ namespace Neo.Compiler
         {
             _engine = engine;
             _targetContract = targetContract;
-            _frameworkSafeAttribute = ResolveFrameworkSafeAttribute(engine);
+            _frameworkSafeAttribute = ResolveFrameworkType(engine, typeof(SafeAttribute).FullName!);
+            _frameworkInitialValueAttribute = ResolveFrameworkType(engine, typeof(InitialValueAttribute).FullName!);
+            RegisterInitialValueType(typeof(IntegerAttribute), ContractParameterType.Integer);
+            RegisterInitialValueType(typeof(Hash160Attribute), ContractParameterType.Hash160);
+            RegisterInitialValueType(typeof(PublicKeyAttribute), ContractParameterType.PublicKey);
+            RegisterInitialValueType(typeof(ByteArrayAttribute), ContractParameterType.ByteArray);
+            RegisterInitialValueType(typeof(StringAttribute), ContractParameterType.String);
             _nonDependencies = nonDependencies;
             _allowBaseName = allowBaseName;
+
+            void RegisterInitialValueType(Type attribute, ContractParameterType parameterType)
+            {
+                if (ResolveFrameworkType(engine, attribute.FullName!) is { } symbol)
+                    _frameworkInitialValueTypes.Add(symbol, parameterType);
+            }
         }
 
-        private static INamedTypeSymbol? ResolveFrameworkSafeAttribute(CompilationEngine engine)
+        internal AttributeData? GetInitialValueAttribute(IFieldSymbol field, out ContractParameterType? parameterType)
+        {
+            AttributeData? initialValue = null;
+            parameterType = null;
+            foreach (var attribute in field.GetAttributes())
+            {
+                var type = attribute.AttributeClass;
+                if (type is null) continue;
+                if (!type.IsFrameworkInitialValueAttribute(_frameworkInitialValueAttribute))
+                {
+                    if (_frameworkInitialValueAttribute is null && IsUnresolvedFrameworkInitialValueAttribute(type))
+                        throw new CompilationException(field, DiagnosticId.InvalidInitialValueType,
+                            "Cannot resolve InitialValueAttribute from a trusted framework reference. Pass the trusted Neo framework reference explicitly to CompilationEngine.Compile or use CompileProject with the Neo framework dependency.");
+                    continue;
+                }
+
+                ContractParameterType? attributeParameterType = null;
+                if (!SymbolEqualityComparer.Default.Equals(type, _frameworkInitialValueAttribute))
+                {
+                    if (!_frameworkInitialValueTypes.TryGetValue(type, out var derivedParameterType))
+                        throw new CompilationException(field, DiagnosticId.InvalidInitialValueType, $"Unsupported initial value type: {type.Name}");
+                    attributeParameterType = derivedParameterType;
+                }
+
+                if (initialValue is not null) continue;
+                initialValue = attribute;
+                parameterType = attributeParameterType;
+            }
+            return initialValue;
+        }
+
+        private bool IsUnresolvedFrameworkInitialValueAttribute(INamedTypeSymbol type)
+        {
+            for (INamedTypeSymbol? candidate = type; candidate is not null; candidate = candidate.BaseType)
+            {
+                var assembly = candidate.ContainingAssembly;
+                if (string.Equals(assembly.Name, CompilationEngine.FrameworkAssemblyName, StringComparison.OrdinalIgnoreCase)
+                    && !SymbolEqualityComparer.Default.Equals(assembly, _engine.Compilation?.Assembly)
+                    && SymbolEqualityComparer.Default.Equals(candidate, assembly.GetTypeByMetadataName(typeof(InitialValueAttribute).FullName!)))
+                    return true;
+            }
+
+            return false;
+        }
+
+        private static INamedTypeSymbol? ResolveFrameworkType(CompilationEngine engine, string metadataName)
         {
             if (engine.Compilation is null || engine.FrameworkReference is null)
                 return null;
 
             return (engine.Compilation.GetAssemblyOrModuleSymbol(engine.FrameworkReference) as IAssemblySymbol)?
-                .GetTypeByMetadataName(typeof(SafeAttribute).FullName!);
+                .GetTypeByMetadataName(metadataName);
+        }
+
+        /// <summary>
+        /// Determines whether <paramref name="attribute"/> is declared by the trusted framework as
+        /// <paramref name="frameworkAttribute"/>, or derives from it (e.g. the ManifestExtra subclasses).
+        /// </summary>
+        private bool IsFrameworkManifestAttribute(AttributeData attribute, Type frameworkAttribute)
+        {
+            string metadataName = frameworkAttribute.FullName!;
+            if (!_frameworkManifestAttributes.TryGetValue(metadataName, out INamedTypeSymbol? frameworkSymbol))
+            {
+                frameworkSymbol = ResolveFrameworkType(_engine, metadataName);
+                if (frameworkSymbol is not null) _frameworkManifestAttributes[metadataName] = frameworkSymbol;
+            }
+            if (frameworkSymbol is null) return false;
+
+            for (INamedTypeSymbol? type = attribute.AttributeClass; type is not null && type.SpecialType != SpecialType.System_Object; type = type.BaseType)
+                if (SymbolEqualityComparer.Default.Equals(type, frameworkSymbol)) return true;
+            return false;
+        }
+
+        /// <summary>
+        /// Fails when a manifest attribute resolves to a lookalike declared in an assembly that is
+        /// named like the framework but is not the trusted framework reference; such an attribute
+        /// would otherwise be ignored silently. Must be called after <see cref="IsFrameworkManifestAttribute"/>.
+        /// </summary>
+        private void ThrowIfAlternateFramework(INamedTypeSymbol symbol, AttributeData attribute, Type frameworkAttribute)
+        {
+            IAssemblySymbol? assembly = attribute.AttributeClass?.ContainingAssembly;
+            if (_frameworkManifestAttributes.ContainsKey(frameworkAttribute.FullName!) || _engine.Compilation is null || assembly is null) return;
+            if (!string.Equals(assembly.Name, CompilationEngine.FrameworkAssemblyName, StringComparison.OrdinalIgnoreCase)) return;
+            if (SymbolEqualityComparer.Default.Equals(assembly, _engine.Compilation.Assembly)) return;
+
+            throw new CompilationException(symbol, DiagnosticId.InvalidArgument,
+                $"Cannot resolve {frameworkAttribute.Name} from a trusted framework reference. Pass the trusted Neo framework reference explicitly to CompilationEngine.Compile or use CompileProject with the Neo framework dependency.");
         }
 
         private void RemoveEmptyInitialize()
@@ -134,6 +235,7 @@ namespace Neo.Compiler
         private IEnumerable<Instruction> GetInstructions()
         {
             return _methodsConverted.SelectMany(p => p.Instructions)
+                .Concat(_contextualLambdas.SelectMany(p => p.Instructions))
                 .Concat(_methodsByRefAliases.SelectMany(p => p.Instructions))
                 .Concat(_methodsForward.SelectMany(p => p.Instructions));
         }
@@ -262,6 +364,16 @@ namespace Neo.Compiler
                 {
 #pragma warning disable CS8600 // Converting null literal or possible null value to non-nullable type.
                     (nef, manifest, debugInfo) = Neo.Optimizer.Optimizer.Optimize(nef, manifest, debugInfo: debugInfo!.Clone() as JObject, optimizationType: Options.Optimize);
+                    // Only permissions inferred from CALLT tokens should follow the optimized script.
+                    // Permissions declared by the contract remain in effect independently of its calls.
+                    PermissionBuilder permissions = new();
+                    foreach (var (contract, methods) in _declaredPermissions)
+                        permissions.Add(contract, methods);
+                    foreach (MethodToken token in nef.Tokens)
+                        permissions.Add(token.Hash.ToString(), token.Method);
+                    JObject manifestJson = manifest.ToJson();
+                    manifestJson["permissions"] = permissions.ToJson();
+                    manifest.Permissions = ContractManifest.Parse(manifestJson.ToString(false)).Permissions;
 #pragma warning restore CS8600 // Converting null literal or possible null value to non-nullable type.
                 }
                 catch (Exception ex)
@@ -324,6 +436,13 @@ namespace Neo.Compiler
             {
                 builder.Append("// ");
                 builder.AppendLine(method.Symbol.ToString());
+                builder.AppendLine();
+                WriteMethod(builder, method);
+            }
+            foreach (MethodConvert method in _contextualLambdas)
+            {
+                builder.Append("// ");
+                builder.AppendLine($"{method.Symbol} in {method.TypeOfContext}");
                 builder.AppendLine();
                 WriteMethod(builder, method);
             }
@@ -391,7 +510,7 @@ namespace Neo.Compiler
         {
             System.Collections.Generic.List<string> documents = [];
             System.Collections.Generic.List<JObject> methods = [];
-            foreach (var m in _methodsConverted.Where(p => p.SyntaxNode is not null))
+            foreach (var m in _methodsConverted.Concat(_contextualLambdas).Where(p => p.SyntaxNode is not null))
             {
                 System.Collections.Generic.List<JString> sequencePoints = [];
                 JObject sequencePointsV2 = new();
@@ -432,7 +551,7 @@ namespace Neo.Compiler
 
                 var jsonMethod = new JObject
                 {
-                    ["id"] = m.Symbol.ToString(),
+                    ["id"] = m.TypeOfContext is null ? m.Symbol.ToString() : $"{m.Symbol} in {m.TypeOfContext}",
                     ["name"] = $"{m.Symbol.ContainingType},{m.Symbol.Name}",
                     ["range"] = $"{m.Instructions[0].Offset}-{m.Instructions[^1].Offset}",
                     ["params"] = (m.Symbol.IsStatic ? Array.Empty<string>() : ["this,Any"])
@@ -488,6 +607,23 @@ namespace Neo.Compiler
 
         private void ProcessCompilationUnit(HashSet<INamedTypeSymbol> processed, SemanticModel model, CompilationUnitSyntax syntax)
         {
+            // Only the target contract's static constructor is emitted. Reject other
+            // explicit constructors instead of silently compiling their fields with
+            // default values and dropping their assignments.
+            foreach (ConstructorDeclarationSyntax constructor in syntax.DescendantNodes().OfType<ConstructorDeclarationSyntax>())
+            {
+                if (!constructor.Modifiers.Any(SyntaxKind.StaticKeyword)) continue;
+                IMethodSymbol? method = model.GetDeclaredSymbol(constructor);
+                if (method is null || SymbolEqualityComparer.Default.Equals(method.ContainingType, _targetContract)) continue;
+                // A project can contain several contracts. An independent contract's
+                // static constructor is compiled in its own context, not this one.
+                if (method.ContainingType is { IsAbstract: false, DeclaredAccessibility: Accessibility.Public } otherContract &&
+                    CompilationEngine.IsDerivedFromSmartContract(otherContract) &&
+                    !Helper.InheritsFrom(_targetContract, otherContract)) continue;
+                throw new CompilationException(method, DiagnosticId.SyntaxNotSupported,
+                    $"Static constructor on '{method.ContainingType}' is not supported outside the target contract.");
+            }
+
             foreach (MemberDeclarationSyntax member in syntax.Members)
                 ProcessMemberDeclaration(processed, model, member);
         }
@@ -535,6 +671,11 @@ namespace Neo.Compiler
                 {
                     if (attribute.AttributeClass!.IsSubclassOf(nameof(ManifestExtraAttribute)))
                     {
+                        if (!IsFrameworkManifestAttribute(attribute, typeof(ManifestExtraAttribute)))
+                        {
+                            ThrowIfAlternateFramework(symbol, attribute, typeof(ManifestExtraAttribute));
+                            continue;
+                        }
                         _manifestExtra[ManifestExtraAttribute.AttributeType[attribute.AttributeClass!.Name]] = (string)attribute.ConstructorArguments[0].Value!;
 
                         // ContractSourceCodeAttribute also needs to set the Source property
@@ -546,7 +687,23 @@ namespace Neo.Compiler
                         continue;
                     }
 
-                    switch (attribute.AttributeClass!.Name)
+                    // DisplayNameAttribute is a BCL type that only sets the manifest name; the attributes
+                    // below reach the trusted framework and may widen what the contract is allowed to do.
+                    Type? frameworkAttribute = attribute.AttributeClass!.Name switch
+                    {
+                        nameof(ManifestExtraAttribute) => typeof(ManifestExtraAttribute),
+                        nameof(ContractPermissionAttribute) => typeof(ContractPermissionAttribute),
+                        nameof(ContractTrustAttribute) => typeof(ContractTrustAttribute),
+                        nameof(SupportedStandardsAttribute) => typeof(SupportedStandardsAttribute),
+                        _ => null
+                    };
+                    if (frameworkAttribute is not null && !IsFrameworkManifestAttribute(attribute, frameworkAttribute))
+                    {
+                        ThrowIfAlternateFramework(symbol, attribute, frameworkAttribute);
+                        continue;
+                    }
+
+                    switch (attribute.AttributeClass.Name)
                     {
                         case nameof(DisplayNameAttribute):
                             string displayName = (string)attribute.ConstructorArguments[0].Value!;
@@ -559,8 +716,11 @@ namespace Neo.Compiler
                             break;
                         case nameof(ContractPermissionAttribute):
                             string contract = (string)attribute.ConstructorArguments[0].Value!;
-                            string[] methods = attribute.ConstructorArguments[1].Values.Select(p => (string)p.Value!).ToArray();
+                            string[] methods = attribute.ConstructorArguments.Length == 1
+                                ? [Method.Any]
+                                : attribute.ConstructorArguments[1].Values.Select(p => (string)p.Value!).ToArray();
                             ValidateContractPermission(symbol, contract, methods);
+                            _declaredPermissions.Add((contract, methods));
                             _permissions.Add(contract, methods);
                             break;
                         case nameof(ContractTrustAttribute):
@@ -586,7 +746,8 @@ namespace Neo.Compiler
 
                 foreach (var attribute in symbol.AllInterfaces
                     .SelectMany(i => i.GetAttributes())
-                    .Where(a => a.AttributeClass?.Name == nameof(SupportedStandardsAttribute)))
+                    .Where(a => a.AttributeClass?.Name == nameof(SupportedStandardsAttribute)
+                        && IsFrameworkManifestAttribute(a, typeof(SupportedStandardsAttribute))))
                 {
                     _supportedStandards.UnionWith(
                         attribute.ConstructorArguments[0].Values
@@ -601,17 +762,21 @@ namespace Neo.Compiler
 
                 _className = symbol.Name;
             }
-            Dictionary<(string, int), IMethodSymbol> export = new();
-            // export methods `new`ed in child class, not those hidden in parent class
-            foreach (ISymbol member in symbol.GetAllMembers())
+            HashSet<IMethodSymbol>? exportMethods = null;
+            if (isSmartContract)
             {
-                switch (member)
+                Dictionary<(string, int), IMethodSymbol> export = new();
+                // export methods `new`ed in child class, not those hidden in parent class
+                foreach (ISymbol member in symbol.GetAllMembers())
                 {
-                    //case IEventSymbol @event when isSmartContract:
-                    //    ProcessEvent(@event);
-                    //    break;
-                    case IMethodSymbol method when method.Name != "_initialize" && method.MethodKind != MethodKind.StaticConstructor:
-                        if (method.DeclaredAccessibility == Accessibility.Public)
+                    switch (member)
+                    {
+                        //case IEventSymbol @event when isSmartContract:
+                        //    ProcessEvent(@event);
+                        //    break;
+                        case IMethodSymbol method when method.Name != "_initialize"
+                            && method.MethodKind is MethodKind.Ordinary or MethodKind.PropertyGet or MethodKind.PropertySet
+                            && method.DeclaredAccessibility == Accessibility.Public:
                             if (export.TryGetValue((method.Name, method.Parameters.Length), out IMethodSymbol? existingMethod))
                             {
                                 INamedTypeSymbol containingType = method.ContainingType;
@@ -625,10 +790,11 @@ namespace Neo.Compiler
                             }
                             else
                                 export.Add((method.Name, method.Parameters.Length), method);
-                        break;
+                            break;
+                    }
                 }
+                exportMethods = [.. export.Values];
             }
-            HashSet<IMethodSymbol> exportMethods = [.. export.Values];
             foreach (ISymbol member in symbol.GetAllMembers())
             {
                 switch (member)
@@ -637,10 +803,10 @@ namespace Neo.Compiler
                         ProcessEvent(@event);
                         break;
                     case IMethodSymbol method when method.Name != "_initialize" && method.MethodKind != MethodKind.StaticConstructor:
-                        if (method.DeclaredAccessibility != Accessibility.Public)
-                            ProcessMethod(model, method, isSmartContract);
-                        else if (exportMethods.Contains(method))
-                            ProcessMethod(model, method, isSmartContract);
+                        if (!isSmartContract || method.DeclaredAccessibility != Accessibility.Public)
+                            ProcessMethod(model, method, false);
+                        else if (exportMethods!.Contains(method))
+                            ProcessMethod(model, method, true);
                         break;
                 }
             }
@@ -785,6 +951,16 @@ namespace Neo.Compiler
             return method;
         }
 
+        internal MethodConvert ConvertContextualLambda(SemanticModel model, IMethodSymbol symbol, IMethodSymbol caller)
+        {
+            // An anonymous function symbol belongs to the generic definition. Each constructed
+            // caller needs its own body so typeof(T) and new T[n] can use that caller's type arguments.
+            MethodConvert method = new(this, symbol, caller);
+            _contextualLambdas.Add(method);
+            method.Convert(model);
+            return method;
+        }
+
         internal MethodConvert AddByRefAliasMethod(MethodConvert method, IReadOnlyDictionary<byte, byte> aliases)
         {
             int signature = GetOrAddByRefAliasSignature(aliases);
@@ -864,6 +1040,11 @@ namespace Neo.Compiler
 
         internal byte AddStaticField(IFieldSymbol symbol)
         {
+            // A static field declared by a type that comes from metadata (e.g. Guid.Empty,
+            // TimeSpan.Zero) has no storage inside a contract: reading it would yield an
+            // uninitialized slot and writing it would be lost.
+            if (symbol.ContainingType.DeclaringSyntaxReferences.IsEmpty)
+                throw new CompilationException(symbol, DiagnosticId.ExternMethod, $"Unknown field: {symbol}");
             if (!_staticFields.TryGetValue(symbol, out byte index))
             {
                 index = GetNextStaticSlot(symbol);
@@ -897,6 +1078,17 @@ namespace Neo.Compiler
             return _capturedStaticFields.TryGetValue(CanonicalizeCapturedSymbol(local), out staticFieldIndex);
         }
 
+        internal byte GetOrAddByRefInstanceBinding(IParameterSymbol parameter)
+        {
+            ISymbol key = CanonicalizeCapturedSymbol(parameter);
+            if (!_byRefInstanceBindings.TryGetValue(key, out byte index))
+            {
+                index = AddAnonymousStaticField();
+                _byRefInstanceBindings.Add(key, index);
+            }
+            return index;
+        }
+
         private static ISymbol CanonicalizeCapturedSymbol(ISymbol symbol)
         {
             if (symbol is not IParameterSymbol { RefKind: RefKind.Ref or RefKind.Out } parameter)
@@ -921,10 +1113,10 @@ namespace Neo.Compiler
         {
             if (StaticFieldCount >= byte.MaxValue)
             {
-                string message = $"Contracts with more than {byte.MaxValue} static slots are not supported.";
+                const string message = "A contract cannot use more than 255 static slots (including compiler-generated slots).";
                 throw symbol is null
-                    ? new CompilationException(DiagnosticId.SyntaxNotSupported, message)
-                    : new CompilationException(symbol, DiagnosticId.SyntaxNotSupported, message);
+                    ? new CompilationException(DiagnosticId.StaticSlotLimit, message)
+                    : new CompilationException(symbol, DiagnosticId.StaticSlotLimit, message);
             }
             return (byte)StaticFieldCount;
         }

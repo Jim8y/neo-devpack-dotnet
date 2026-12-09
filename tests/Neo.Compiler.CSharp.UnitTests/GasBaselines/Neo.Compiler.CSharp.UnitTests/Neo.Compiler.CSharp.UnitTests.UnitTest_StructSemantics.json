@@ -1,0 +1,19 @@
+{
+  "Neo.Compiler.CSharp.UnitTests.UnitTest_StructSemantics.Test_ArgumentIsCopied#1": 273933,
+  "Neo.Compiler.CSharp.UnitTests.UnitTest_StructSemantics.Test_CopyInDeconstructionForeach#1": 275967,
+  "Neo.Compiler.CSharp.UnitTests.UnitTest_StructSemantics.Test_CopyInForeach#1": 274689,
+  "Neo.Compiler.CSharp.UnitTests.UnitTest_StructSemantics.Test_CopyIntoArrayElement#1": 275535,
+  "Neo.Compiler.CSharp.UnitTests.UnitTest_StructSemantics.Test_CopyIntoObjectArray#1": 274722,
+  "Neo.Compiler.CSharp.UnitTests.UnitTest_StructSemantics.Test_CopyIsDeep#1": 275650,
+  "Neo.Compiler.CSharp.UnitTests.UnitTest_StructSemantics.Test_CopyOnAssignment#1": 274168,
+  "Neo.Compiler.CSharp.UnitTests.UnitTest_StructSemantics.Test_CopyOnBoxing#1": 274416,
+  "Neo.Compiler.CSharp.UnitTests.UnitTest_StructSemantics.Test_CopyOnLocalDeclaration#1": 273824,
+  "Neo.Compiler.CSharp.UnitTests.UnitTest_StructSemantics.Test_CopyOnTupleAssignment#1": 274480,
+  "Neo.Compiler.CSharp.UnitTests.UnitTest_StructSemantics.Test_CopyOnWithExpression#1": 276224,
+  "Neo.Compiler.CSharp.UnitTests.UnitTest_StructSemantics.Test_CopyThroughClassField#1": 274287,
+  "Neo.Compiler.CSharp.UnitTests.UnitTest_StructSemantics.Test_CopyThroughObjectInitializer#1": 274454,
+  "Neo.Compiler.CSharp.UnitTests.UnitTest_StructSemantics.Test_DefaultNestedStructFields#1": 275036,
+  "Neo.Compiler.CSharp.UnitTests.UnitTest_StructSemantics.Test_DefaultStructFields#1": 272125,
+  "Neo.Compiler.CSharp.UnitTests.UnitTest_StructSemantics.Test_DefaultTupleFields#1": 272125,
+  "Neo.Compiler.CSharp.UnitTests.UnitTest_StructSemantics.Test_WriteNestedStructFields#1": 276290
+}

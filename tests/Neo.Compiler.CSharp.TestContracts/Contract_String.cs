@@ -109,6 +109,21 @@ namespace Neo.Compiler.CSharp.TestContracts
             return str.StartsWith("éx");
         }
 
+        public static bool TestContainsUtf8(string str)
+        {
+            return str.Contains("é");
+        }
+
+        public static bool TestEndsWithUtf8(string str)
+        {
+            return str.EndsWith("é");
+        }
+
+        public static bool TestContainsUtf8MultiByte(string str)
+        {
+            return str.Contains("éx");
+        }
+
         public static bool TestStartsWithEmbeddedNull(string str)
         {
             return str.StartsWith("a\0b");
@@ -272,7 +287,7 @@ namespace Neo.Compiler.CSharp.TestContracts
 
         public static string[] TestSplit(string str)
         {
-            return str.Split(' ');
+            return str.Split(count: int.MaxValue, separator: new[] { ' ' });
         }
 
         public static string[] TestSplitRemoveEmpty(string str)
@@ -476,6 +491,20 @@ namespace Neo.Compiler.CSharp.TestContracts
             third.Append("preview");
             builder.Append(third);
             return builder.ToString();
+        }
+
+        public static string TestStringBuilderRange(string value, int startIndex, int length)
+        {
+            var builder = new StringBuilder(value, startIndex, length, 16);
+            builder.Append("!");
+            return builder.ToString();
+        }
+
+        public static string TestStringBuilderNamedArguments()
+        {
+            var shortBuilder = new StringBuilder(capacity: 16, value: "hi");
+            var rangeBuilder = new StringBuilder(length: 3, capacity: 16, value: "hello", startIndex: 1);
+            return shortBuilder.ToString() + rangeBuilder.ToString();
         }
     }
 }

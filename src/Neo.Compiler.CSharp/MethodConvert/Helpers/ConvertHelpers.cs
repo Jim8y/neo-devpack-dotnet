@@ -14,6 +14,7 @@ extern alias scfx;
 using System.Collections.Generic;
 using System.Linq;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using scfx::Neo.SmartContract.Framework.Attributes;
 using OpCode = Neo.VM.OpCode;
@@ -88,7 +89,9 @@ internal partial class MethodConvert
         JumpTarget inlineReturnTarget = new();
         if (parameterSlots is not null)
             _inlineParameterScopes.Push(parameterSlots);
+        _inlineMethodSymbols.Push(inlineSymbol);
         _inlineReturnTargets.Push(inlineReturnTarget);
+        _inlineStatementDepths.Push(_generalStatementStack.Count);
 
         try
         {
@@ -100,7 +103,13 @@ internal partial class MethodConvert
                 }
                 else if (syntax.ExpressionBody != null)
                 {
+                    // Scope pattern variables to this expansion, as a block body does,
+                    // so the method can be inlined more than once in the same caller.
+                    _blockSymbols.Push(new List<ILocalSymbol>());
                     ConvertExpression(model, syntax.ExpressionBody.Expression);
+                    CopyStructReturn(model, syntax.ExpressionBody.Expression);
+                    foreach (ILocalSymbol local in _blockSymbols.Pop())
+                        RemoveLocalVariable(local);
                 }
             }
 
@@ -121,6 +130,8 @@ internal partial class MethodConvert
         {
             _inlineStackDepthScopes.Pop();
             _inlineReturnTargets.Pop();
+            _inlineStatementDepths.Pop();
+            _inlineMethodSymbols.Pop();
             if (parameterSlots is not null)
                 _inlineParameterScopes.Pop();
 
@@ -282,15 +293,20 @@ internal partial class MethodConvert
         ? new Instruction { OpCode = OpCode.STLOC, Operand = [index] }
         : new Instruction { OpCode = OpCode.STLOC0 + index };
 
-    private void ProcessModifiersExit(SemanticModel model, (byte fieldIndex, AttributeData attribute)[] modifiers)
+    private readonly record struct ModifierCleanup(byte FieldIndex, MethodConvert ExitMethod, JumpTarget FinallyTarget);
+
+    private void ProcessModifiersExit(ModifierCleanup[] modifiers)
     {
-        foreach (var (fieldIndex, attribute) in modifiers)
+        for (int i = modifiers.Length - 1; i >= 0; i--)
         {
-            var disposeInstruction = ExitModifier(model, fieldIndex, attribute);
-            if (disposeInstruction is not null && _returnTarget.Instruction is null)
-            {
-                _returnTarget.Instruction = disposeInstruction;
-            }
+            var (fieldIndex, exitMethod, finallyTarget) = modifiers[i];
+            JumpTarget endTarget = new();
+            Instruction endTry = Jump(OpCode.ENDTRY_L, endTarget);
+            _returnTarget.Instruction ??= endTry;
+            finallyTarget.Instruction = AccessSlot(OpCode.LDSFLD, fieldIndex);
+            EmitCall(exitMethod);
+            AddInstruction(OpCode.ENDFINALLY);
+            endTarget.Instruction = AddInstruction(OpCode.NOP);
         }
     }
 
@@ -299,11 +315,14 @@ internal partial class MethodConvert
         if (_context.IsExportedMethod(Symbol) && IsFixedWidthInteger(Symbol.ReturnType))
         {
             // All return paths converge here, including returns through modifier cleanup.
-            Instruction firstCheck = Nop();
-            if (_returnTarget.Instruction is null)
-                _returnTarget.Instruction = firstCheck;
-            EnsureIntegerInRange(Symbol.ReturnType, forceChecked: true);
-            AddInstruction(OpCode.RET);
+            using (InsertSequencePoint(SyntaxNode))
+            {
+                Instruction firstCheck = Nop();
+                if (_returnTarget.Instruction is null)
+                    _returnTarget.Instruction = firstCheck;
+                EnsureIntegerInRange(Symbol.ReturnType, forceChecked: true);
+                AddInstruction(OpCode.RET);
+            }
             return;
         }
 
@@ -326,7 +345,7 @@ internal partial class MethodConvert
         }
     }
 
-    private IEnumerable<(byte fieldIndex, AttributeData attribute)> ConvertModifier(SemanticModel model)
+    private IEnumerable<ModifierCleanup> ConvertModifier(SemanticModel model)
     {
         foreach (var attribute in Symbol.GetAttributesWithInherited())
         {
@@ -354,45 +373,220 @@ internal partial class MethodConvert
                 .First(p => p.Name == nameof(ModifierAttribute.Enter) && p.Parameters.Length == 0);
             MethodConvert enterMethod = _context.ConvertMethod(model, enterSymbol);
             EmitCall(enterMethod);
-            yield return (fieldIndex, attribute);
-        }
-    }
 
-    private Instruction? ExitModifier(SemanticModel model, byte fieldIndex, AttributeData attribute)
-    {
-        var exitSymbol = attribute.AttributeClass!.GetAllMembers()
-            .OfType<IMethodSymbol>()
-            .First(p => p is { Name: nameof(ModifierAttribute.Exit), Parameters.Length: 0 });
-        MethodConvert exitMethod = _context.ConvertMethod(model, exitSymbol);
-        if (exitMethod.IsEmpty) return null;
-        var instruction = AccessSlot(OpCode.LDSFLD, fieldIndex);
-        EmitCall(exitMethod);
-        return instruction;
+            var exitSymbol = attribute.AttributeClass.GetAllMembers()
+                .OfType<IMethodSymbol>()
+                .First(p => p is { Name: nameof(ModifierAttribute.Exit), Parameters.Length: 0 });
+            MethodConvert exitMethod = _context.ConvertMethod(model, exitSymbol);
+            if (!exitMethod.IsEmpty)
+            {
+                JumpTarget finallyTarget = new();
+                AddInstruction(new Instruction { OpCode = OpCode.TRY_L, Target = new JumpTarget(), Target2 = finallyTarget });
+                yield return new ModifierCleanup(fieldIndex, exitMethod, finallyTarget);
+            }
+        }
     }
 
     private void CreateObject(SemanticModel model, ITypeSymbol type)
     {
-        var members = type.GetAllMembers().Where(p => !p.IsStatic).ToArray();
-        var fields = members.OfType<IFieldSymbol>().ToArray();
-
-        int needVirtualMethodTable = 0;
-        var virtualMethods = members.OfType<IMethodSymbol>().Where(p => p.IsVirtualMethod()).ToArray();
-        if (!type.IsRecord && virtualMethods.Length > 0)
+        if (!_typesBeingCreated.Add(type))
+            throw new CompilationException(type, DiagnosticId.SyntaxNotSupported,
+                $"Recursive instance field initializers for '{type}' are not supported.");
+        try
         {
-            needVirtualMethodTable += 1;
-            byte vTableIndex = _context.AddVTable(type);
-            AccessSlot(OpCode.LDSFLD, vTableIndex);
+            var members = type.GetAllMembers().Where(p => !p.IsStatic).ToArray();
+            var fields = GetStructFields(type);
+
+            int needVirtualMethodTable = 0;
+            var virtualMethods = members.OfType<IMethodSymbol>().Where(p => p.IsVirtualMethod()).ToArray();
+            if (!type.IsRecord && virtualMethods.Length > 0)
+            {
+                needVirtualMethodTable += 1;
+                byte vTableIndex = _context.AddVTable(type);
+                AccessSlot(OpCode.LDSFLD, vTableIndex);
+            }
+
+            if (fields.Length == 0 && needVirtualMethodTable == 0)
+            {
+                AddInstruction(type.IsValueType || type.IsRecord ? OpCode.NEWSTRUCT0 : OpCode.NEWARRAY0);
+                return;
+            }
+
+            foreach (var field in fields.Reverse())  // PACK and PACKSTRUCT works in a reversed way
+            {
+                if (field.DeclaringSyntaxReferences.IsEmpty && field.AssociatedSymbol is not IPropertySymbol)
+                {
+                    // Metadata fields have no initializer syntax but still occupy a slot.
+                    PushDefault(field.Type);
+                    continue;
+                }
+                ProcessFieldInitializer(model, field, null, null);
+            }
+            Push(fields.Length + needVirtualMethodTable);
+            AddInstruction(type.IsValueType || type.IsRecord ? OpCode.PACKSTRUCT : OpCode.PACK);
         }
-
-        if (fields.Length == 0 && needVirtualMethodTable == 0)
+        finally
         {
-            AddInstruction(type.IsValueType || type.IsRecord ? OpCode.NEWSTRUCT0 : OpCode.NEWARRAY0);
+            _typesBeingCreated.Remove(type);
+        }
+    }
+
+    /// <summary>
+    /// Returns the fields of a struct in storage order.
+    /// </summary>
+    /// <remarks>
+    /// A tuple type reports more members than the value it stores, so its elements are read from
+    /// <see cref="INamedTypeSymbol.TupleElements"/> instead of from the declaration.
+    /// </remarks>
+    private static IFieldSymbol[] GetStructFields(ITypeSymbol type)
+    {
+        if (type is INamedTypeSymbol { IsTupleType: true } tuple)
+            return tuple.TupleElements.ToArray();
+        return type.GetAllMembers().Where(p => !p.IsStatic).OfType<IFieldSymbol>().ToArray();
+    }
+
+    /// <summary>
+    /// Pushes the default value of a struct: every field zero-initialized, nested structs included.
+    /// </summary>
+    /// <remarks>
+    /// Field initializers do not run for a default value, so the fields are built here instead of
+    /// going through <see cref="CreateObject"/>.
+    /// </remarks>
+    private Instruction CreateDefaultStruct(ITypeSymbol type)
+    {
+        IFieldSymbol[] fields = GetStructFields(type);
+        if (fields.Length == 0)
+            return AddInstruction(OpCode.NEWSTRUCT0);
+
+        foreach (var field in fields.Reverse())  // PACKSTRUCT consumes the fields in reverse order
+            PushDefault(field.Type);
+        Push(fields.Length);
+        return AddInstruction(OpCode.PACKSTRUCT);
+    }
+
+    /// <summary>
+    /// Replaces the struct value on top of the evaluation stack with a copy of it.
+    /// </summary>
+    /// <remarks>
+    /// A struct is stored as an array of its fields, and arrays are reference types on the VM, so
+    /// storing one array into two variables would let a write through either variable be observed
+    /// through the other. Rebuilding the array from copies of its fields restores the value semantics
+    /// of C#. Nested structs are rebuilt the same way, because two structs that share a nested value
+    /// are still aliased.
+    /// </remarks>
+    private void CopyStructValue(ITypeSymbol type)
+    {
+        IFieldSymbol[] fields = GetStructFields(type);
+        if (fields.Length == 0)
+            return;  // An empty struct holds no state, so a shared instance cannot be observed.
+
+        int copiedFields = 0;
+        for (int i = fields.Length - 1; i >= 0; i--)  // PACKSTRUCT consumes the fields in reverse order
+        {
+            Pick(copiedFields);  // the source struct stays below the field values pushed so far
+            Push(i);
+            AddInstruction(OpCode.PICKITEM);
+            if (fields[i].Type.IsStructArray())
+                CopyStructValue(fields[i].Type);
+            copiedFields++;
+        }
+        Push(fields.Length);
+        AddInstruction(OpCode.PACKSTRUCT);
+        Nip();  // drop the source, which the copy has replaced
+    }
+
+    private void CopyStructReturn(SemanticModel model, ExpressionSyntax expression)
+    {
+        model = model.GetModelForNode(expression);
+        var type = GetStoredStructType(model, null, expression);
+        if (type is not null)
+            CopyConvertedStructValue(model, expression, type);
+    }
+
+    /// <summary>
+    /// Returns true when the struct has a field that is itself a struct.
+    /// </summary>
+    private static bool HasNestedStructField(ITypeSymbol type)
+    {
+        return GetStructFields(type).Any(p => p.Type.IsStructArray());
+    }
+
+    /// <summary>
+    /// Copies a struct value before it is stored, so the target does not share it with the source.
+    /// </summary>
+    /// <param name="model">The semantic model used to read the type of the stored expression.</param>
+    /// <param name="targetType">The type of the target being stored into, if it is known.</param>
+    /// <param name="value">The stored expression, used to find the value type and to skip values that are already fresh.</param>
+    /// <remarks>
+    /// A struct stored into a struct-typed target shares its array, which is the case this method
+    /// mostly handles. A struct converted to <see cref="object"/> is boxed by C#, and a value
+    /// unboxed back into a struct is also a copy, so a conversion in either direction is copied as
+    /// well: `object boxed = p;` must not follow a later write to `p`.
+    /// </remarks>
+    private void CopyStructValueBeforeStore(SemanticModel model, ITypeSymbol? targetType, ExpressionSyntax? value)
+    {
+        if (value is not null)
+            model = model.GetModelForNode(value);
+        ITypeSymbol? structType = GetStoredStructType(model, targetType, value);
+        if (structType is null)
             return;
-        }
+        // An object creation, a default value, and a with-expression all produce a new array,
+        // so copying them again would only add instructions.
+        if (value is not null && !model.GetConversion(value).IsUserDefined &&
+            (value is BaseObjectCreationExpressionSyntax or WithExpressionSyntax or DefaultExpressionSyntax ||
+             value.IsKind(SyntaxKind.DefaultLiteralExpression)))
+            return;
+        CopyConvertedStructValue(model, value, structType);
+    }
 
-        foreach (var field in fields.Reverse())  // PACK and PACKSTRUCT works in a reversed way
-            ProcessFieldInitializer(model, field, null, null);
-        Push(fields.Length + needVirtualMethodTable);
-        AddInstruction(type.IsValueType || type.IsRecord ? OpCode.PACKSTRUCT : OpCode.PACK);
+    private void CopyConvertedStructValue(SemanticModel model, ExpressionSyntax? value, ITypeSymbol type)
+    {
+        // A lifted operator leaves null on the stack when its nullable input is null. A nullable
+        // struct conversion (implicit or explicit) can leave null as well, so guard the copy
+        // whenever the resulting value is nullable, not only for user-defined operators.
+        ITypeSymbol? resultType = null;
+        if (value is not null)
+        {
+            var typeInfo = model.GetTypeInfo(value);
+            var conversion = model.GetConversion(value);
+            if (conversion.IsUserDefined || IsNullableValueType(typeInfo.ConvertedType))
+                resultType = typeInfo.ConvertedType;
+            else if (conversion.IsBoxing && IsNullableValueType(typeInfo.Type))
+                resultType = typeInfo.Type;
+        }
+        EmitLiftedUnaryOperation(resultType, () => CopyStructValue(type));
+    }
+
+    private static ITypeSymbol? GetStoredStructType(SemanticModel model, ITypeSymbol? targetType, ExpressionSyntax? value)
+    {
+        if (value is not null)
+        {
+            var conversion = model.GetConversion(value);
+            // ConvertExpression has already called the operator. Boxing, in contrast, retains
+            // the source struct layout. Do not copy the operator result using its input layout.
+            if (conversion.IsUserDefined && conversion.MethodSymbol is { } method &&
+                value.Parent is not (ParenthesizedExpressionSyntax or CastExpressionSyntax))
+            {
+                var operatorReturn = GetNonNullableValueType(method.ReturnType);
+                return operatorReturn.IsStructArray() ? operatorReturn : null;
+            }
+
+            // A nullable struct (Point?) stores the underlying struct layout, so unwrap it before
+            // deciding whether a copy is needed; an explicit (Point?)p cast reports Point? here.
+            var sourceType = model.GetTypeInfo(value).Type;
+            if (sourceType is not null)
+            {
+                var underlying = GetNonNullableValueType(sourceType);
+                if (underlying.IsStructArray())
+                    return underlying;
+            }
+        }
+        if (targetType is not null)
+        {
+            var underlyingTarget = GetNonNullableValueType(targetType);
+            if (underlyingTarget.IsStructArray())
+                return underlyingTarget;
+        }
+        return null;
     }
 }

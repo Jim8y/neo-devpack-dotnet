@@ -68,7 +68,22 @@ namespace Neo.Compiler
             }
             AddInstruction(new Instruction { OpCode = OpCode.TRY_L, Target = catchTarget, Target2 = finallyTarget });
             _tryStack.Push(new ExceptionHandling { State = ExceptionHandlingState.Try });
-            ConvertStatement(model, syntax.Block);
+            if (tryEntryDepthIndex.HasValue)
+            {
+                _inlineStackDepthScopes.Push(new StackDepthScope(_instructions.Count, _inlineStackDepthScopes.Count)
+                {
+                    SlotIndex = tryEntryDepthIndex
+                });
+            }
+            try
+            {
+                ConvertStatement(model, syntax.Block);
+            }
+            finally
+            {
+                if (tryEntryDepthIndex.HasValue)
+                    _inlineStackDepthScopes.Pop();
+            }
             Jump(OpCode.ENDTRY_L, endTarget);
             if (syntax.Catches.Count == 0 && sc.AdditionalEndTryTargetToInstruction != null)
                 // handles `break`, `continue` and `goto` in multi-layered nested try with finally
@@ -82,6 +97,11 @@ namespace Neo.Compiler
                 CatchClauseSyntax catchClause = syntax.Catches[0];
                 if (catchClause.Filter is not null)
                     throw new CompilationException(catchClause.Filter, DiagnosticId.CatchFilter, $"Unsupported syntax: {catchClause.Filter}");
+                if (catchClause.Declaration is { } declaration &&
+                    !SymbolEqualityComparer.Default.Equals(model.GetTypeInfo(declaration.Type).Type,
+                        model.Compilation.GetTypeByMetadataName("System.Exception")))
+                    throw new CompilationException(declaration.Type, DiagnosticId.TypedCatch,
+                        "Typed catch clauses cannot discriminate exception types on NeoVM. Use catch (Exception) or a bare catch.");
                 _tryStack.Peek().State = ExceptionHandlingState.Catch;
                 sc.TryState = ExceptionHandlingState.Catch;
                 ILocalSymbol? exceptionSymbol = null;

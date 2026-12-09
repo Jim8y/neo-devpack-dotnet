@@ -1,8 +1,8 @@
 {
-  "Neo.Compiler.CSharp.UnitTests.UnitTest_Tuple.Test_Assign#1": 2311320,
-  "Neo.Compiler.CSharp.UnitTests.UnitTest_Tuple.Test_ReadTupleElements#1": 1120080,
-  "Neo.Compiler.CSharp.UnitTests.UnitTest_Tuple.Test_ReadTupleRest#1": 1115010,
-  "Neo.Compiler.CSharp.UnitTests.UnitTest_Tuple.Test_TupleAssignmentEvaluationOrder#1": 1884210,
-  "Neo.Compiler.CSharp.UnitTests.UnitTest_Tuple.Test_TuplePropertyAndStaticAssignment#1": 1843020,
-  "Neo.Compiler.CSharp.UnitTests.UnitTest_Tuple.Test_WriteTupleElement#1": 1357260
+  "Neo.Compiler.CSharp.UnitTests.UnitTest_Tuple.Test_Assign#1": 279852,
+  "Neo.Compiler.CSharp.UnitTests.UnitTest_Tuple.Test_ReadTupleElements#1": 275789,
+  "Neo.Compiler.CSharp.UnitTests.UnitTest_Tuple.Test_ReadTupleRest#1": 275138,
+  "Neo.Compiler.CSharp.UnitTests.UnitTest_Tuple.Test_TupleAssignmentEvaluationOrder#1": 281612,
+  "Neo.Compiler.CSharp.UnitTests.UnitTest_Tuple.Test_TuplePropertyAndStaticAssignment#1": 284008,
+  "Neo.Compiler.CSharp.UnitTests.UnitTest_Tuple.Test_WriteTupleElement#1": 273027
 }

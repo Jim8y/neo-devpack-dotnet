@@ -168,6 +168,13 @@ namespace Neo.SmartContract.Testing
         public TextWriter TraceOutput { get; set; } = Console.Out;
 
         /// <summary>
+        /// Wraps the event names of execution traces in ANSI colors. Disabled by default:
+        /// enable it only when <see cref="TraceOutput"/> is a terminal that renders
+        /// escape sequences, not for files or <see cref="StringWriter"/>s.
+        /// </summary>
+        public bool TraceColors { get; set; } = false;
+
+        /// <summary>
         /// Method detection
         /// </summary>
         public MethodDetectionMechanism MethodDetection { get; set; } = MethodDetectionMechanism.FindRET;
@@ -358,13 +365,22 @@ namespace Neo.SmartContract.Testing
                 var (checkpoint, genesis) = _nativeInitCache.GetOrAdd(settings, static (_, engine) =>
                     new Lazy<(Storage.EngineCheckpoint, Block)>(() =>
                     {
-                        var block = engine.Native.Initialize(false);
-                        // Materialize the resulting data into a fully independent copy (an
-                        // EngineCheckpoint just enumerates key/value pairs into plain arrays).
-                        // Unlike CloneCache(), this copy shares no live reference with the engine's
-                        // own snapshot, so later commits performed by this engine (or any other) can
-                        // never leak into the cached data.
-                        return (new Storage.EngineCheckpoint(engine.Storage.Snapshot), block);
+                        var callerStorage = engine.Storage;
+                        var seedStorage = new Storage.EngineStorage(new MemoryStore());
+                        try
+                        {
+                            // Temporarily swap to an isolated storage while seeding so
+                            // caller-supplied entries never leak into the shared cache.
+                            engine.Storage = seedStorage;
+                            var block = engine.Native.Initialize(false);
+                            // Materialize the resulting data into a fully independent copy (an
+                            // EngineCheckpoint just enumerates key/value pairs into plain arrays).
+                            return (new Storage.EngineCheckpoint(seedStorage.Snapshot), block);
+                        }
+                        finally
+                        {
+                            engine.Storage = callerStorage;
+                        }
                     }, System.Threading.LazyThreadSafetyMode.ExecutionAndPublication), this).Value;
 
                 // Merge the cached, frozen native-contract data into this engine's snapshot. The
@@ -397,9 +413,14 @@ namespace Neo.SmartContract.Testing
 
         #region Invoke events
 
-        internal void Trace(VerboseLevel level, string message)
+        /// <summary>
+        /// Writes one execution trace line, if <see cref="Verbose"/> reaches the level.
+        /// Nothing is formatted or written below the level, so tracing is free when disabled.
+        /// </summary>
+        internal void Trace(VerboseLevel level, TraceEventKind kind, int depth, string detail)
         {
-            if (Verbose >= level) TraceOutput.WriteLine(message);
+            if (Verbose >= level)
+                TraceOutput.WriteLine(ExecutionTraceFormatter.Format(kind, depth, detail, TraceColors));
         }
 
         internal static string FormatStackItem(StackItem item)
@@ -433,8 +454,12 @@ namespace Neo.SmartContract.Testing
 
         internal void ApplicationEngineNotify(object? sender, NotifyEventArgs e)
         {
-            Trace(VerboseLevel.Basic,
-                $"EVENT script={e.ScriptHash} name={e.EventName} state=[{string.Join(", ", e.State.Select(FormatStackItem))}]");
+            if (Verbose >= VerboseLevel.Basic)
+            {
+                var depth = sender is ApplicationEngine applicationEngine ? applicationEngine.InvocationStack.Count : 0;
+                Trace(VerboseLevel.Basic, TraceEventKind.Event, depth,
+                    $"script={e.ScriptHash} name={e.EventName} state=[{string.Join(", ", e.State.Select(FormatStackItem))}]");
+            }
             OnRuntimeNotify?.Invoke(e.ScriptHash, e.EventName, e.State);
 
             if (_contracts.TryGetValue(e.ScriptHash, out var contracts))
@@ -448,7 +473,11 @@ namespace Neo.SmartContract.Testing
 
         internal void ApplicationEngineLog(object? sender, LogEventArgs e)
         {
-            Trace(VerboseLevel.Basic, $"LOG script={e.ScriptHash} message={e.Message}");
+            if (Verbose >= VerboseLevel.Basic)
+            {
+                var depth = sender is ApplicationEngine applicationEngine ? applicationEngine.InvocationStack.Count : 0;
+                Trace(VerboseLevel.Basic, TraceEventKind.Log, depth, $"script={e.ScriptHash} message={e.Message}");
+            }
             OnRuntimeLog?.Invoke(e.ScriptHash, e.Message);
 
             if (_contracts.TryGetValue(e.ScriptHash, out var contracts))
@@ -779,12 +808,25 @@ namespace Neo.SmartContract.Testing
             engine.Notify += ApplicationEngineNotify;
 
             // Execute
-            Trace(VerboseLevel.Basic, $"EXECUTION START script={engine.CurrentScriptHash}");
+
+            if (Verbose >= VerboseLevel.Basic)
+                Trace(VerboseLevel.Basic, TraceEventKind.ExecutionStart, 0, $"script={engine.CurrentScriptHash}");
             if (ResetFeeConsumed) FeeConsumed.Reset();
             beforeExecute?.Invoke(engine);
             var executionResult = engine.Execute();
-            Trace(VerboseLevel.Basic,
-                $"EXECUTION END state={executionResult} gas={engine.FeeConsumed} results={engine.ResultStack.Count}");
+
+            if (executionResult == VMState.HALT)
+            {
+                if (Verbose >= VerboseLevel.Basic)
+                    Trace(VerboseLevel.Basic, TraceEventKind.ExecutionEnd, 0,
+                        $"state={executionResult} gas={engine.FeeConsumed} results={engine.ResultStack.Count}");
+            }
+            else
+            {
+                if (Verbose >= VerboseLevel.Basic)
+                    Trace(VerboseLevel.Basic, TraceEventKind.ExecutionFault, 0,
+                        $"state={executionResult} gas={engine.FeeConsumed} results={engine.ResultStack.Count} error={engine.FaultException?.Message}");
+            }
 
             // Increment fee
 

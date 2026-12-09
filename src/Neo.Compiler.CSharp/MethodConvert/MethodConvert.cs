@@ -9,8 +9,6 @@
 // Redistribution and use in source and binary forms with or without
 // modifications are permitted.
 
-extern alias scfx;
-
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Neo.Compiler.Optimizer;
@@ -19,7 +17,6 @@ using Neo.Extensions;
 using Neo.SmartContract;
 using Neo.VM;
 using Neo.Wallets;
-using scfx::Neo.SmartContract.Framework.Attributes;
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
@@ -35,6 +32,7 @@ namespace Neo.Compiler
         #region Fields
 
         private readonly CompilationContext _context;
+        private readonly ISymbol? _typeOfContext;
         private CallingConvention _callingConvention = CallingConvention.Cdecl;
         private bool _inline;
         // _initSlot is a boolean flag that determines whether an INITSLOT instruction
@@ -50,19 +48,24 @@ namespace Neo.Compiler
         private readonly List<(ILocalSymbol, byte)> _variableSymbols = new();
         private readonly Dictionary<ILocalSymbol, byte> _localVariables = new(SymbolEqualityComparer.Default);
         private readonly HashSet<ISymbol> _byRefCapturedSymbols = new(SymbolEqualityComparer.Default);
+        private readonly HashSet<ISymbol> _lambdaCapturedSymbols = new(SymbolEqualityComparer.Default);
+        private readonly Dictionary<IParameterSymbol, byte> _byRefInstanceBindingSlots = new(SymbolEqualityComparer.Default);
         private readonly List<byte> _anonymousVariables = new();
         private readonly HashSet<byte> _permanentAnonymousVariables = new();
         private int _localsCount;
         private readonly Stack<List<ILocalSymbol>> _blockSymbols = new();
         private readonly List<Instruction> _instructions = new();
         private readonly HashSet<MethodConvert> _callees = new();
+        private readonly HashSet<ITypeSymbol> _typesBeingCreated = new(SymbolEqualityComparer.Default);
         private readonly JumpTarget _startTarget = new();
         private readonly Dictionary<ILabelSymbol, JumpTarget> _labels = new(SymbolEqualityComparer.Default);
         private readonly Stack<JumpTarget> _continueTargets = new();
         private readonly Stack<JumpTarget> _breakTargets = new();
         private readonly JumpTarget _returnTarget = new();
         private readonly Stack<Dictionary<IParameterSymbol, byte>> _inlineParameterScopes = new();
+        private readonly Stack<IMethodSymbol> _inlineMethodSymbols = new();
         private readonly Stack<JumpTarget> _inlineReturnTargets = new();
+        private readonly Stack<int> _inlineStatementDepths = new();
         private readonly Stack<ExceptionHandling> _tryStack = new();
         private readonly Stack<byte> _exceptionStack = new();
         private readonly Stack<(SwitchLabelSyntax, JumpTarget)[]> _switchStack = new();
@@ -76,6 +79,7 @@ namespace Neo.Compiler
         #region Properties
 
         public IMethodSymbol Symbol { get; }
+        public ISymbol? TypeOfContext => _typeOfContext;
         public SyntaxNode? SyntaxNode { get; private set; }
         public IReadOnlyList<Instruction> Instructions => _instructions;
 
@@ -101,10 +105,11 @@ namespace Neo.Compiler
 
         #region Constructors
 
-        public MethodConvert(CompilationContext context, IMethodSymbol symbol)
+        public MethodConvert(CompilationContext context, IMethodSymbol symbol, ISymbol? typeOfContext = null)
         {
             this.Symbol = symbol;
             this._context = context;
+            this._typeOfContext = typeOfContext;
             this._checkedStack.Push(context.Options.Checked);
         }
         #endregion
@@ -168,6 +173,7 @@ namespace Neo.Compiler
 
                 RegisterMethodParameters();
                 ValidateExportedParameters();
+                InitializeByRefInstanceBindings();
                 RegisterByRefCapturedSymbols(model);
                 RegisterCapturedSymbols(model);
                 InitializeByRefCapturedParameters();
@@ -208,7 +214,7 @@ namespace Neo.Compiler
 
                 // Step 8: Process modifiers (exit)
                 // Handle any cleanup or additional instructions required by modifiers
-                ProcessModifiersExit(model, modifiers);
+                ProcessModifiersExit(modifiers);
             }
 
             // Step 9: Finalize the method
@@ -231,20 +237,23 @@ namespace Neo.Compiler
             if (!_context.IsExportedMethod(Symbol)) return;
             if (Symbol.MethodKind == MethodKind.PropertySet && !Symbol.IsStatic) return;
 
-            foreach (IParameterSymbol parameter in Symbol.Parameters)
+            using (InsertSequencePoint(SyntaxNode))
             {
-                if (parameter.RefKind != RefKind.None || !IsFixedWidthInteger(parameter.Type)) continue;
-                if (Symbol.MethodKind == MethodKind.PropertySet &&
-                    Symbol.AssociatedSymbol is IPropertySymbol property &&
-                    !property.GetAttributes().Any(a => a.AttributeClass?.Name == "StoredAttribute") &&
-                    property.DeclaringSyntaxReferences.Any(r => r.GetSyntax() is PropertyDeclarationSyntax syntax &&
-                        syntax.AccessorList?.Accessors.Any(a => a.Keyword.ValueText == "set" &&
-                            a.Body is null && a.ExpressionBody is null) == true))
-                    Dup(); // Static auto-property setters consume the value from the stack.
-                else
-                    AccessSlot(OpCode.LDARG, _parameters[parameter]);
-                EnsureIntegerInRange(parameter.Type, forceChecked: true);
-                Drop();
+                foreach (IParameterSymbol parameter in Symbol.Parameters)
+                {
+                    if (parameter.RefKind != RefKind.None || !IsFixedWidthInteger(parameter.Type)) continue;
+                    if (Symbol.MethodKind == MethodKind.PropertySet &&
+                        Symbol.AssociatedSymbol is IPropertySymbol property &&
+                        !property.GetAttributes().Any(a => a.AttributeClass?.Name == "StoredAttribute") &&
+                        property.DeclaringSyntaxReferences.Any(r => r.GetSyntax() is PropertyDeclarationSyntax syntax &&
+                            syntax.AccessorList?.Accessors.Any(a => a.Keyword.ValueText == "set" &&
+                                a.Body is null && a.ExpressionBody is null) == true))
+                        Dup(); // Static auto-property setters consume the value from the stack.
+                    else
+                        AccessSlot(OpCode.LDARG, _parameters[parameter]);
+                    EnsureIntegerInRange(parameter.Type, forceChecked: true);
+                    Drop();
+                }
             }
         }
 
@@ -356,9 +365,12 @@ namespace Neo.Compiler
             if (Symbol.MethodKind == MethodKind.PropertySet &&
                 Symbol.Parameters.Length == 1 && IsFixedWidthInteger(Symbol.Parameters[0].Type))
             {
-                AccessSlot(OpCode.LDARG, 0);
-                EnsureIntegerInRange(Symbol.Parameters[0].Type, forceChecked: true);
-                Drop();
+                using (InsertSequencePoint(Symbol.DeclaringSyntaxReferences.FirstOrDefault()))
+                {
+                    AccessSlot(OpCode.LDARG, 0);
+                    EnsureIntegerInRange(Symbol.Parameters[0].Type, forceChecked: true);
+                    Drop();
+                }
             }
             INamedTypeSymbol type = Symbol.ContainingType.TypeKind == TypeKind.Interface
                 ? _context.TargetContract
@@ -373,7 +385,7 @@ namespace Neo.Compiler
 
         private void ProcessFieldInitializer(SemanticModel model, IFieldSymbol field, Action? preInitialize, Action? postInitialize)
         {
-            AttributeData? initialValue = field.GetAttributes().FirstOrDefault(p => p.AttributeClass!.Name == nameof(InitialValueAttribute) || p.AttributeClass!.IsSubclassOf(nameof(InitialValueAttribute)));
+            AttributeData? initialValue = _context.GetInitialValueAttribute(field, out var derivedParameterType);
             if (initialValue is null)
             {
                 EqualsValueClauseSyntax? initializer = null;
@@ -422,19 +434,9 @@ namespace Neo.Compiler
             {
                 preInitialize?.Invoke();
                 string value = (string)initialValue.ConstructorArguments[0].Value!;
-                var attributeName = initialValue.AttributeClass!.Name;
-                ContractParameterType parameterType = attributeName switch
-                {
-                    nameof(InitialValueAttribute) => initialValue.ConstructorArguments.Length > 1
-                        ? (ContractParameterType)initialValue.ConstructorArguments[1].Value!
-                        : field.Type.GetContractParameterType(),
-                    nameof(IntegerAttribute) => ContractParameterType.Integer,
-                    nameof(Hash160Attribute) => ContractParameterType.Hash160,
-                    nameof(PublicKeyAttribute) => ContractParameterType.PublicKey,
-                    nameof(ByteArrayAttribute) => ContractParameterType.ByteArray,
-                    nameof(StringAttribute) => ContractParameterType.String,
-                    _ => throw new CompilationException(field, DiagnosticId.InvalidInitialValueType, $"Unsupported initial value type: {attributeName}"),
-                };
+                ContractParameterType parameterType = derivedParameterType ?? (initialValue.ConstructorArguments.Length > 1
+                    ? (ContractParameterType)initialValue.ConstructorArguments[1].Value!
+                    : field.Type.GetContractParameterType());
 
                 try
                 {
